@@ -1,0 +1,82 @@
+{
+ "id": "C",
+ "title": "Packing the Trek Bag",
+ "level": "Intermediate",
+ "points": 100,
+ "timeLimitMs": 2000,
+ "memoryMb": 256,
+ "summary": "You are preparing for a trek with a backpack that can carry at most weight `W`. There are `N` items available; the `i`-th item has weight `w[i]` and usefulness value `v[i]`. Each item can be taken at most once.\n\nFind the maximum total usefulness value you can carry without exceeding weight `W`.",
+ "blocks": [
+  {
+   "k": "viz",
+   "title": "Sample Walkthrough",
+   "text": "N = 3 items, Capacity W = 4\nItems (weight, value): (4, 5), (1, 8), (2, 4)\n\nPossible subsets within weight limit 4:\n  {(4, 5)}          -> weight = 4, value = 5\n  {(1, 8)}          -> weight = 1, value = 8\n  {(2, 4)}          -> weight = 2, value = 4\n  {(1, 8), (2, 4)}  -> weight = 3, value = 8 + 4 = 12  (maximum)\n\nOutput: 12"
+  },
+  {
+   "k": "h",
+   "text": "Description"
+  },
+  {
+   "k": "md",
+   "text": "Each item can be taken at most once (either take it completely or leave it behind)."
+  }
+ ],
+ "inputFormat": "Line 1: Two integers `N` and `W`.\nNext `N` lines: Two space-separated integers `w[i]` and `v[i]` for each item.",
+ "outputFormat": "Print a single integer: the maximum total value achievable within capacity `W`.",
+ "constraints": "1 \u2264 N \u2264 200\n1 \u2264 W \u2264 10^4\n1 \u2264 w[i] \u2264 10^4\n1 \u2264 v[i] \u2264 10^6",
+ "examples": [
+  {
+   "input": "3 4\n4 5\n1 8\n2 4",
+   "output": "12",
+   "explanation": "Pick items with weights 1 and 2 (total weight 3 <= 4) for total value 8 + 4 = 12."
+  },
+  {
+   "input": "4 7\n1 1\n3 4\n4 5\n5 7",
+   "output": "9",
+   "explanation": "Pick items (3, 4) and (4, 5): weight = 7, value = 9."
+  }
+ ],
+ "hidden": [
+  {
+   "input": "1 5\n6 100",
+   "output": "0"
+  },
+  {
+   "input": "1 5\n5 100",
+   "output": "100"
+  },
+  {
+   "input": "3 10\n2 1000000\n3 1000000\n5 1000000",
+   "output": "3000000"
+  },
+  {
+   "input": "5 10\n2 6\n2 10\n3 12\n7 20\n4 15",
+   "output": "37"
+  },
+  {
+   "input": "6 15\n6 30\n3 14\n4 16\n2 9\n5 22\n8 35",
+   "output": "69"
+  },
+  {
+   "input": "4 8\n3 50\n4 60\n5 70\n8 110",
+   "output": "120"
+  },
+  {
+   "input": "15 120\n35 1801\n39 1022\n27 4258\n16 1052\n30 2306\n24 4804\n15 302\n7 3019\n22 3452\n33 3541\n21 296\n11 2857\n27 3641\n37 4115\n15 1550",
+   "output": "22031"
+  }
+ ],
+ "starters": {
+  "PYTHON": "import sys\n\ndef main():\n    data = sys.stdin.read().split()\n    n, cap = int(data[0]), int(data[1])\n    items = [(int(data[2 + 2 * i]), int(data[3 + 2 * i])) for i in range(n)]\n    # Your code here\n\n\nif __name__ == \"__main__\":\n    main()\n",
+  "JAVASCRIPT": "const data = require(\"fs\").readFileSync(0, \"utf8\").trim().split(/\\s+/);\nconst n = parseInt(data[0]), cap = parseInt(data[1]);\nconst items = [];\nfor (let i = 0; i < n; i++) items.push([parseInt(data[2 + 2 * i]), parseInt(data[3 + 2 * i])]);\n// Your code here\n",
+  "TYPESCRIPT": "const data: string[] = require(\"fs\").readFileSync(0, \"utf8\").trim().split(/\\s+/);\nconst n: number = parseInt(data[0]), cap: number = parseInt(data[1]);\nconst items: [number, number][] = [];\nfor (let i = 0; i < n; i++) items.push([parseInt(data[2 + 2 * i]), parseInt(data[3 + 2 * i])]);\n// Your code here\n",
+  "JAVA": "import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        int n = sc.nextInt(), cap = sc.nextInt();\n        int[] w = new int[n];\n        long[] v = new long[n];\n        for (int i = 0; i < n; i++) { w[i] = sc.nextInt(); v[i] = sc.nextLong(); }\n        // Your code here\n    }\n}\n",
+  "C": "#include <stdio.h>\n#include <stdlib.h>\n\nint main(void) {\n    int n, cap;\n    scanf(\"%d %d\", &n, &cap);\n    int *w = malloc((n > 0 ? n : 1) * sizeof(int));\n    long long *v = malloc((n > 0 ? n : 1) * sizeof(long long));\n    for (int i = 0; i < n; i++) scanf(\"%d %lld\", &w[i], &v[i]);\n    // Your code here\n    return 0;\n}\n",
+  "CPP": "#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    int n, cap;\n    cin >> n >> cap;\n    vector<int> w(n);\n    vector<long long> v(n);\n    for (int i = 0; i < n; i++) cin >> w[i] >> v[i];\n    // Your code here\n    return 0;\n}\n",
+  "GO": "package main\n\nimport (\n\t\"bufio\"\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\treader := bufio.NewReader(os.Stdin)\n\twriter := bufio.NewWriter(os.Stdout)\n\tdefer writer.Flush()\n\tvar n, cap int\n\tfmt.Fscan(reader, &n, &cap)\n\tw := make([]int, n)\n\tv := make([]int64, n)\n\tfor i := 0; i < n; i++ { fmt.Fscan(reader, &w[i], &v[i]) }\n\t_, _ = w, v\n\t// Your code here\n\t_ = writer\n}\n",
+  "RUST": "use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    let mut it = input.split_ascii_whitespace();\n    let n: usize = it.next().unwrap().parse().unwrap();\n    let cap: usize = it.next().unwrap().parse().unwrap();\n    let items: Vec<(usize, i64)> = (0..n).map(|_| (it.next().unwrap().parse().unwrap(), it.next().unwrap().parse().unwrap())).collect();\n    let _ = (cap, &items);\n    // Your code here\n}\n",
+  "SQL": "-- Write your SELECT query here\n",
+  "MYSQL": "-- Write your SELECT query here\n",
+  "POSTGRESQL": "-- Write your SELECT query here\n"
+ }
+}

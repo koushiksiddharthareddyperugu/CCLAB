@@ -1,0 +1,78 @@
+{
+ "id": "E",
+ "title": "Emergency Room",
+ "level": "Beginner",
+ "points": 100,
+ "timeLimitMs": 2000,
+ "memoryMb": 256,
+ "summary": "A hospital Emergency Room processes `Q` events in chronological order:\n- `ARRIVE <name> <severity>`: A patient arrives with integer priority `<severity>`.\n- `TREAT`: A doctor treats the waiting patient with the **HIGHEST** severity (breaking ties by earliest arrival) and prints their name, or `EMPTY` if nobody is waiting.",
+ "blocks": [
+  {
+   "k": "viz",
+   "title": "Sample Walkthrough",
+   "text": "Events (Q = 6):\n  ARRIVE Alice 3    -> waiting: [Alice(3)]\n  ARRIVE Bob 8      -> waiting: [Alice(3), Bob(8)]\n  ARRIVE Charlie 5  -> waiting: [Alice(3), Bob(8), Charlie(5)]\n  TREAT             -> highest is Bob (8)      -> prints Bob\n  TREAT             -> highest is Charlie (5)  -> prints Charlie\n  TREAT             -> highest is Alice (3)    -> prints Alice\n\nOutput:\nBob\nCharlie\nAlice"
+  },
+  {
+   "k": "h",
+   "text": "Description"
+  },
+  {
+   "k": "md",
+   "text": "Each event is either:\n- `ARRIVE <name> <severity>`: A patient named `<name>` (non-empty alphanumeric word) arrives with integer priority `<severity>`.\n- `TREAT`: Treat the waiting patient with the HIGHEST severity and print their name. If multiple waiting patients have the same highest severity, treat the one who arrived EARLIEST. If no patient is waiting, print `EMPTY`."
+  }
+ ],
+ "inputFormat": "Line 1: Integer `Q` (number of operations).\nNext `Q` lines: Either `ARRIVE <name> <severity>` or `TREAT`.",
+ "outputFormat": "For every `TREAT` operation, print the treated patient's name (or `EMPTY`) on its own line.",
+ "constraints": "1 \u2264 Q \u2264 10^5\n1 \u2264 severity \u2264 10^9\nPatient names have length 1..20 without spaces.",
+ "examples": [
+  {
+   "input": "6\nARRIVE Alice 3\nARRIVE Bob 8\nARRIVE Charlie 5\nTREAT\nTREAT\nTREAT",
+   "output": "Bob\nCharlie\nAlice",
+   "explanation": "Highest severity treated first: Bob (8), then Charlie (5), then Alice (3)."
+  },
+  {
+   "input": "5\nTREAT\nARRIVE Mia 5\nARRIVE Leo 5\nTREAT\nTREAT",
+   "output": "EMPTY\nMia\nLeo",
+   "explanation": "First TREAT finds nobody waiting -> EMPTY. Then Mia and Leo tie at severity 5; Mia arrived earlier so Mia is treated before Leo."
+  }
+ ],
+ "hidden": [
+  {
+   "input": "3\nTREAT\nTREAT\nTREAT",
+   "output": "EMPTY\nEMPTY\nEMPTY"
+  },
+  {
+   "input": "5\nARRIVE A 1000000000\nARRIVE B 999999999\nTREAT\nTREAT\nTREAT",
+   "output": "A\nB\nEMPTY"
+  },
+  {
+   "input": "7\nARRIVE X 4\nARRIVE Y 4\nARRIVE Z 4\nTREAT\nARRIVE W 4\nTREAT\nTREAT",
+   "output": "X\nY\nZ"
+  },
+  {
+   "input": "8\nARRIVE P1 1\nARRIVE P2 10\nTREAT\nARRIVE P3 5\nARRIVE P4 20\nTREAT\nTREAT\nTREAT",
+   "output": "P2\nP4\nP3\nP1"
+  },
+  {
+   "input": "6\nARRIVE Ana 7\nTREAT\nTREAT\nARRIVE Raj 2\nARRIVE Dev 9\nTREAT",
+   "output": "Ana\nEMPTY\nDev"
+  },
+  {
+   "input": "34\nTREAT\nARRIVE P1 13\nARRIVE P2 19\nARRIVE P3 4\nARRIVE P4 4\nARRIVE P5 1\nARRIVE P6 12\nARRIVE P7 2\nARRIVE P8 9\nARRIVE P9 1\nARRIVE P10 2\nTREAT\nTREAT\nTREAT\nTREAT\nTREAT\nTREAT\nARRIVE P11 33\nARRIVE P12 30\nARRIVE P13 27\nARRIVE P14 31\nARRIVE P15 34\nARRIVE P16 16\nTREAT\nTREAT\nTREAT\nTREAT\nTREAT\nTREAT\nTREAT\nTREAT\nTREAT\nTREAT\nTREAT",
+   "output": "EMPTY\nP2\nP1\nP6\nP8\nP3\nP4\nP15\nP11\nP14\nP12\nP13\nP16\nP7\nP10\nP5\nP9\nEMPTY"
+  }
+ ],
+ "starters": {
+  "PYTHON": "import sys\n\ndef main():\n    lines = sys.stdin.read().splitlines()\n    q = int(lines[0].strip())\n    events = [line.split() for line in lines[1:1 + q]]\n    # Your code here\n\n\nif __name__ == \"__main__\":\n    main()\n",
+  "JAVASCRIPT": "const data = require(\"fs\").readFileSync(0, \"utf8\").trim().split(/\\s+/);\nconst lines = require(\"fs\").readFileSync(0, \"utf8\").trim().split(/\\r?\\n/);\nconst q = parseInt(lines[0]);\nconst events = lines.slice(1, 1 + q).map(l => l.trim().split(/\\s+/));\n// Your code here\n",
+  "TYPESCRIPT": "const data: string[] = require(\"fs\").readFileSync(0, \"utf8\").trim().split(/\\s+/);\nconst lines: string[] = require(\"fs\").readFileSync(0, \"utf8\").trim().split(/\\r?\\n/);\nconst q: number = parseInt(lines[0]);\nconst events: string[][] = lines.slice(1, 1 + q).map(l => l.trim().split(/\\s+/));\n// Your code here\n",
+  "JAVA": "import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        int q = sc.nextInt();\n        for (int i = 0; i < q; i++) {\n            String op = sc.next();\n            if (op.equals(\"ARRIVE\")) {\n                String name = sc.next();\n                long sev = sc.nextLong();\n                // handle arrive\n            } else {\n                // handle treat\n            }\n        }\n        // Your code here\n    }\n}\n",
+  "C": "#include <stdio.h>\n#include <stdlib.h>\n\nint main(void) {\n    int q;\n    scanf(\"%d\", &q);\n    for (int i = 0; i < q; i++) {\n        char op[16];\n        scanf(\"%15s\", op);\n        if (op[0] == 'A') {\n            char name[32];\n            long long sev;\n            scanf(\"%31s %lld\", name, &sev);\n        } else {\n            // handle treat\n        }\n    }\n    // Your code here\n    return 0;\n}\n",
+  "CPP": "#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    int q;\n    cin >> q;\n    for (int i = 0; i < q; i++) {\n        string op;\n        cin >> op;\n        if (op == \"ARRIVE\") {\n            string name;\n            long long sev;\n            cin >> name >> sev;\n        } else {\n            // handle treat\n        }\n    }\n    // Your code here\n    return 0;\n}\n",
+  "GO": "package main\n\nimport (\n\t\"bufio\"\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\treader := bufio.NewReader(os.Stdin)\n\twriter := bufio.NewWriter(os.Stdout)\n\tdefer writer.Flush()\n\tvar q int\n\tfmt.Fscan(reader, &q)\n\tfor i := 0; i < q; i++ {\n\t\tvar op string\n\t\tfmt.Fscan(reader, &op)\n\t\tif op == \"ARRIVE\" {\n\t\t\tvar name string\n\t\t\tvar sev int64\n\t\t\tfmt.Fscan(reader, &name, &sev)\n\t\t}\n\t}\n\t// Your code here\n\t_ = writer\n}\n",
+  "RUST": "use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    let mut it = input.split_ascii_whitespace();\n    let q: usize = it.next().unwrap().parse().unwrap();\n    for _ in 0..q {\n        let op = it.next().unwrap();\n        if op == \"ARRIVE\" {\n            let _name = it.next().unwrap();\n            let _sev: i64 = it.next().unwrap().parse().unwrap();\n        }\n    }\n    // Your code here\n}\n",
+  "SQL": "-- Write your SELECT query here\n",
+  "MYSQL": "-- Write your SELECT query here\n",
+  "POSTGRESQL": "-- Write your SELECT query here\n"
+ }
+}
