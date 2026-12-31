@@ -37,7 +37,8 @@ function rh(){const p=P(),l=langOf(p.id);
   buttons()}
 function buttons(){const r=$('a2run'),s=$('a2sub');if(!r)return;r.disabled=s.disabled=!!busy;r.innerHTML=busy==='run'?'Running…':ico('play',14)+' Run sample tests';s.innerHTML=busy==='submit'?'Judging…':ico('send',14)+' Submit'}
 /* ---------- editor ---------- */
-function loadEditor(){const p=P(),l=langOf(p.id);if(!ed)ed=Editor.create($('a2ed'),{lang:l,value:codeOf(p,l),fontSize:font,onChange:v=>{const q=P();if(q)S.setD(key(q,langOf(q.id)),v)}});else{ed.setLang(l);ed.setValue(codeOf(p,l))}}
+function loadEditor(){const p=P(),l=langOf(p.id),th=(window.APP&&APP.getTheme)?APP.getTheme():(document.documentElement.getAttribute('data-theme')==='light'?'light':'dark');if(!ed)ed=Editor.create($('a2ed'),{lang:l,theme:th,value:codeOf(p,l),fontSize:font,onChange:v=>{const q=P();if(q)S.setD(key(q,langOf(q.id)),v)}});else{ed.setTheme&&ed.setTheme(th);ed.setLang(l);ed.setValue(codeOf(p,l))}}
+A.syncTheme=t=>{const th=t||(document.documentElement.getAttribute('data-theme')==='light'?'light':'dark');if(ed&&ed.setTheme)ed.setTheme(th)};
 /* ---------- bottom panel ---------- */
 function sampleCards(r){return r.details.map((d,i)=>`<div class="a2sc ${d.ok?'ok':'bad'}"><div class="a2sh">${ico(d.ok?'checkcircle':'xcircle',16)} Sample ${i}</div><div class="a2sg"><div><div class="a2lb">INPUT</div><pre>${esc(d.input)}</pre></div><div><div class="a2lb">EXPECTED</div><pre>${esc(d.expected)}</pre></div><div><div class="a2lb">YOUR OUTPUT</div><pre class="${d.ok?'g':'r'}">${esc(d.msg||d.actual||'')}</pre></div></div></div>`).join('')}
 function bottom(){const p=P();if(!p||!$('a2b'))return;const r=LR[p.id]||{};const cnt=r.s?` ${r.s.filter(Boolean).length}/${r.s.length}`:'';let body='';
@@ -72,7 +73,7 @@ A.mount=()=>{const root=$('arena');if(!root||root===mounted)return;const st=S.ST
 <div id="fso" class="fso" style="display:none"><div class="card" style="max-width:420px;text-align:center"><h2>Fullscreen required</h2><p class="mut" style="margin:12px 0 18px">This contest is proctored. Return to fullscreen to continue — exits are recorded.</p><button class="btn" onclick="CT.fsBack()">Return to fullscreen</button></div></div>
 <div id="shr" class="a2shr"><span>|| &nbsp;lms.bmsce.in is sharing your screen.</span><button class="a2shb" onclick="document.getElementById('shr').style.display='none'">Stop sharing</button><a onclick="document.getElementById('shr').style.display='none'">Hide</a></div>`;
   hdr();statement();rh();loadEditor();bottom();layout();drag($('a2sp'),'x');drag($('a2hs'),'y')};
-A.forget=()=>{cur=null;LR={};mounted=null;ed=null;busy='';bt='samples'};
+A.forget=()=>{if(ed&&ed.destroy)ed.destroy();cur=null;LR={};mounted=null;ed=null;busy='';bt='samples'};
 /* ---------- actions used by buttons ---------- */
 const go=id=>{cur=id;bt='samples';hdr();statement();rh();loadEditor();bottom()};
 const idx=()=>S.ST.problems.findIndex(p=>p.id===cur);

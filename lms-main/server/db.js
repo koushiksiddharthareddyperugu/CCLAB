@@ -66,7 +66,9 @@ CREATE TABLE IF NOT EXISTS activity_days(user_id INTEGER NOT NULL REFERENCES use
 CREATE TABLE IF NOT EXISTS achievements(code TEXT PRIMARY KEY,title TEXT NOT NULL,description TEXT NOT NULL,icon TEXT NOT NULL DEFAULT 'award',sort_order INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS user_achievements(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,code TEXT NOT NULL REFERENCES achievements(code) ON DELETE CASCADE,earned_at INTEGER NOT NULL,PRIMARY KEY(user_id,code));
 CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,type TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL DEFAULT '',link TEXT,read_at INTEGER,created_at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS ix_notifications_user ON notifications(user_id,read_at,created_at);`);
+CREATE INDEX IF NOT EXISTS ix_notifications_user ON notifications(user_id,read_at,created_at);
+CREATE TABLE IF NOT EXISTS password_resets(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,used_at INTEGER,ip TEXT);
+CREATE INDEX IF NOT EXISTS ix_password_resets_user ON password_resets(user_id);`);
 
 addCol('enrollments', 'progress_pct', 'INTEGER');
 addCol('enrollments', 'status_note', 'TEXT');

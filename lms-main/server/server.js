@@ -4,6 +4,7 @@ const http = require('http'), fs = require('fs'), path = require('path'), crypto
 const { db, tx, seed, provisionNewUser } = require('./db');
 const { hashPassword, verifyPassword, needsRehash, passwordProblem, DUMMY_HASH } = require('./passwords');
 const lms = require('./lms');
+const mailer = require('./mailer');
 const J = require('./judge');
 const starters = require('./starters');
 
@@ -367,6 +368,70 @@ R('POST', '/api/auth/password', async c => {
   if (tok) db.prepare('DELETE FROM auth_sessions WHERE user_id=? AND token_hash<>?').run(c.u.id, hashToken(tok));
   return { ok: true };
 });
+
+/* ---- Password recovery (single-use, hashed, expiring reset tokens) ---- */
+const RESET_TTL_MIN = 30;
+const APP_ORIGIN = String(process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(/\/+$/, '');
+const forgotHits = new Map();
+function hitLimit(map, key, max, windowMs) {
+  const t = now(), h = (map.get(key) || []).filter(x => t - x < windowMs);
+  h.push(t); map.set(key, h);
+  return h.length > max;
+}
+const FORGOT_MSG = "If an account exists for that email, we've sent a link to reset your password. It expires in " + RESET_TTL_MIN + ' minutes.';
+const findReset = token => {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null;
+  return db.prepare('SELECT r.token_hash,r.user_id FROM password_resets r JOIN users u ON u.id=r.user_id WHERE r.token_hash=? AND r.used_at IS NULL AND r.expires_at>?').get(hashToken(token), now()) || null;
+};
+
+R('POST', '/api/auth/forgot', c => {
+  const email = String(c.body.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) bad(400, 'Enter a valid email address');
+  const ip = String(clientIp(c.req) || '');
+  if (hitLimit(forgotHits, 'ip|' + ip, 8, 15 * 60e3)) bad(429, 'Too many reset requests. Please try again in a few minutes.');
+  // Per-address limit is silent so the response never reveals whether the account exists.
+  if (hitLimit(forgotHits, 'em|' + email, 3, 15 * 60e3)) return { ok: true, message: FORGOT_MSG };
+  const u = db.prepare("SELECT id,name,email FROM users WHERE email=? AND email NOT LIKE '%@peer.local'").get(email);
+  if (u) {
+    const t = crypto.randomBytes(32).toString('hex'), ts = now();
+    tx(() => {
+      db.prepare('DELETE FROM password_resets WHERE expires_at<? OR used_at IS NOT NULL').run(ts);
+      db.prepare('DELETE FROM password_resets WHERE user_id=?').run(u.id);
+      db.prepare('INSERT INTO password_resets(token_hash,user_id,created_at,expires_at,ip) VALUES(?,?,?,?,?)')
+        .run(hashToken(t), u.id, ts, ts + RESET_TTL_MIN * 60e3, ip.slice(0, 64));
+    });
+    try {
+      mailer.sendPasswordReset({ name: u.name, email: u.email, link: `${APP_ORIGIN}/#reset?token=${t}`, expiresMinutes: RESET_TTL_MIN });
+    } catch (e) {
+      console.error('Password reset email could not be queued:', e.code || e.message);
+    }
+  }
+  return { ok: true, message: FORGOT_MSG };
+}, false);
+
+R('POST', '/api/auth/reset/verify', c => {
+  if (!findReset(c.body.token)) bad(400, 'This password reset link is invalid or has expired.');
+  return { ok: true };
+}, false);
+
+R('POST', '/api/auth/reset', async c => {
+  const pw = typeof c.body.password === 'string' ? c.body.password : '';
+  const r = findReset(c.body.token);
+  if (!r) bad(400, 'This password reset link is invalid or has expired.');
+  const pwErr = passwordProblem(pw);
+  if (pwErr) bad(400, pwErr);
+  const ph = await hashPassword(pw), ts = now();
+  const done = tx(() => {
+    const claim = db.prepare('UPDATE password_resets SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires_at>?').run(ts, r.token_hash, ts);
+    if (!claim.changes) return false;
+    db.prepare('UPDATE users SET password_hash=?,updated_at=? WHERE id=?').run(ph, ts, r.user_id);
+    db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(r.user_id);
+    db.prepare('DELETE FROM password_resets WHERE user_id=? AND token_hash<>?').run(r.user_id, r.token_hash);
+    return true;
+  });
+  if (!done) bad(400, 'This password reset link is invalid or has expired.');
+  return { ok: true };
+}, false);
 
 /* ---- LMS data routes (courses, progress, assignments, quizzes, XP, streaks, achievements, notifications, RBAC) ---- */
 R('GET', '/api/lms/overview', c => lms.getOverview(c.u));

@@ -109,7 +109,7 @@ courses:()=>{
 <div class="kgrid">${list.length?list.map(c=>`<div class="kcard"><div class="kth"><span class="kdone ${c.status==='Completed'?'':'prog'}">${ico(c.status==='Completed'?'checkcircle':c.enrolled?'play':'userplus',13)}${escH(c.status)}</span><span class="kxp">${ico('staro',13)}${escH(c.xpLabel)}</span><span class="kbook">${ico('book',42)}</span></div><div class="kbd">${c.tag?`<span class="kchip">${escH(c.tag)}</span>`:''}<h3>${escH(c.title)}</h3>${c.description?`<p>${escH(c.description)}</p>`:''}${c.enrolled?`<div class="kprog"><div class="row"><span>Progress (${c.doneCount}/${c.lessonCount})</span><b>${c.pct}%</b></div><div class="kbar"><i style="width:${c.pct}%"></i></div></div>`:`<p class="mut" style="margin-top:8px">Class code: <b style="color:var(--tx)">${escH(c.joinCode)}</b></p>`}<div style="margin:14px 0 12px">${c.enrolled?`<button class="cc-b" style="margin-top:0" onclick="APP.openCourse(${c.id})">${c.pct>=100?'Review lessons':'Open lessons'}</button>`:`<button class="pbtn" style="width:100%" onclick="APP.enrollCourse(${c.id})">Enroll in course (+25 XP)</button>`}</div><div class="kau"><span class="kav">${escH(c.init)}</span><span>${escH(c.author)}</span><span class="kst">${ico('book',14)}${c.lessonCount} ${ico('users',14)}${c.students}</span></div></div></div>`).join(''):'<div class="card mut" style="grid-column:1/-1;text-align:center">No courses match your search.</div>'}</div>`;
 },
 
-join:()=>`<div class="jc"><div class="jc-i">${ico('book',22)}</div><h2>Join a course</h2><p class="jc-s">Enter the class code provided by your instructor (e.g., <b>BMSENV</b>, <b>BMSCCO</b>, <b>BMSPRS</b>)</p><label for="jcode">Class code</label><input id="jcode" class="li" style="text-align:center;font-family:var(--font-mono);letter-spacing:.12em;text-transform:uppercase" maxlength="10" placeholder="Enter class code" onkeydown="if(event.key==='Enter')APP.joinCourse()"><button class="btn" style="margin-top:14px" onclick="APP.joinCourse()">Continue</button><p class="jc-f">Ask your instructor for the class code · Codes are case-insensitive</p></div>`,
+join:()=>`<div class="jc"><div class="jc-i">${ico('book',22)}</div><h2>Join a course</h2><p class="jc-s">Enter the class code provided by your instructor (e.g., <b>BMSENV</b>, <b>BMSCCO</b>, <b>BMSPRS</b>)</p><label for="jcode">Class code</label><input id="jcode" class="li" style="text-align:center;letter-spacing:.12em;text-transform:uppercase" maxlength="10" placeholder="Enter class code" onkeydown="if(event.key==='Enter')APP.joinCourse()"><button class="btn" style="margin-top:14px" onclick="APP.joinCourse()">Continue</button><p class="jc-f">Ask your instructor for the class code · Codes are case-insensitive</p></div>`,
 
 assignments:()=>{
   ensureOv();
@@ -197,7 +197,7 @@ quizzes:()=>{
 },
 quiz:()=>'<div id="arena" class="a2 qz-arena"></div>',
 
-session:()=>`<div class="js"><div class="js-i">${ico('video',28)}</div><h1>Join live session</h1><p>Enter the room code provided by your instructor</p><div class="js-c"><label for="rcode">Room code</label><div class="js-r"><input id="rcode" class="li" style="font-family:var(--font-mono);letter-spacing:.08em" placeholder="e.g., ABC12345"><button class="pbtn" style="height:44px;padding:0 22px;white-space:nowrap" onclick="APP.joinSession()">Join room</button></div></div></div>`,
+session:()=>`<div class="js"><div class="js-i">${ico('video',28)}</div><h1>Join live session</h1><p>Enter the room code provided by your instructor</p><div class="js-c"><label for="rcode">Room code</label><div class="js-r"><input id="rcode" class="li" style="letter-spacing:.08em" placeholder="e.g., ABC12345"><button class="pbtn" style="height:44px;padding:0 22px;white-space:nowrap" onclick="APP.joinSession()">Join room</button></div></div></div>`,
 
 problems:()=>{
   ensureOv();
@@ -537,9 +537,9 @@ window.APP={
       ['Quizzes','quizzes','Technical assessments'],
       ['Assigned problems','problems','Algorithmic topic catalogue'],
       ['Contests','contests','Coding contests'],
-      ['CIE 3 A to K Section December 2026','contest/cie3-ak','19 Dec 2026 · 4 problems'],
+      ['CCO SEE L to V Section January 2027','contest/cie3-ak','19 Dec 2026 · 4 problems'],
       ['CIE 3 L to V Section December 2026','contest/cie3-lv','19 Dec 2026 · 4 problems'],
-      ['CIE 2 A to K Section December 2026','contest/cie2','05 Dec 2026 · 4 problems'],
+      ['CCO SEE L to V Section January 2027','contest/cie2','05 Dec 2026 · 4 problems'],
       ['CIE 1 5C 5P 4th NOV 2026','contest/cie1','04 Nov 2026 · 6 problems'],
       ['My submissions','submissions','Submission history and code'],
       ['Leaderboard','leaderboard','Department XP rankings'],
@@ -606,6 +606,7 @@ APP.applyTheme=t=>{
   else document.documentElement.removeAttribute('data-theme');
   const b=document.getElementById('themeBtn');
   if(b){b.innerHTML=ico(light?'sun':'moon',18);b.title=light?'Switch to dark mode':'Switch to light mode'}
+  if(window.Arena&&Arena.syncTheme)Arena.syncTheme(light?'light':'dark');
 };
 APP.toggleTheme=()=>{
   const next=APP.getTheme()==='light'?'dark':'light';
@@ -633,11 +634,11 @@ function render(){
   let full=location.hash.slice(1)||(au?'dashboard':'landing');
   if(!location.hash)history.replaceState(null,'','#'+full);
   let pathPart=full.split('?')[0];
-  if(!au&&!/^(landing|login)/.test(pathPart)){
+  if(!au&&!/^(landing|login|signup|forgot|reset)$/.test(pathPart)){
     if(full&&full!=='dashboard'){try{sessionStorage.setItem('lmsNext',full)}catch(e){}full='login';pathPart='login';history.replaceState(null,'','#login')}
     else{full='landing';pathPart='landing';history.replaceState(null,'','#landing')}
   }
-  if(au&&/^login/.test(pathPart)){full='dashboard';pathPart='dashboard';history.replaceState(null,'','#dashboard')}
+  if(au&&/^(login|signup|forgot)$/.test(pathPart)){full='dashboard';pathPart='dashboard';history.replaceState(null,'','#dashboard')}
   const r=pathPart.split('/')[0],act=r=='contest'?'contests':r=='quiz'?'quizzes':r;window.ROUTE=pathPart;
   const isArena=/\/arena$/.test(pathPart);
   const isSq=/^quiz\//.test(pathPart);
@@ -646,7 +647,7 @@ function render(){
   if(!isArena&&window.Arena&&Arena.forget)Arena.forget();
   document.body.classList.toggle('arenaMode',isArena&&!isQuiz);
   document.body.classList.toggle('quizMode',isQuiz);
-  document.body.classList.toggle('pub',r=='landing'||r=='login');
+  document.body.classList.toggle('pub',/^(landing|login|signup|forgot|reset)$/.test(r));
   syncHeaderStats();
   side.innerHTML=sideHTML(act,r);
   view.innerHTML=(P[r]||P.dashboard)();

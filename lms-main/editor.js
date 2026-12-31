@@ -1,5 +1,5 @@
-/* Code editor: textarea + syntax-highlight overlay (VS Code "Dark+" colours), line numbers, bracket-pair colours, indent guides,
-   auto-indent and auto-closing brackets. No external libraries — works offline. */
+/* Code editor: textarea + syntax-highlight overlay (native light/dark themes synced to global app theme),
+   line numbers, bracket-pair colours, indent guides, auto-indent and auto-closing brackets. No external libraries — works offline. */
 (()=>{
 const SETS={
  PYTHON:{kw:'def class import from as pass lambda None True False is not and or in global nonlocal with yield del assert async await',ctl:'if elif else for while return break continue try except finally raise',bi:'print len range int str float list dict set tuple map filter sum max min abs sorted enumerate zip input open bool reversed any all pow divmod isinstance chr ord type bytes'},
@@ -43,11 +43,23 @@ function highlight(src,lang){
   }
   lines.push(cur);return lines.map(l=>`<div class="hln">${l||'&#8203;'}</div>`).join('')}
 const PAIRS={'(':')','[':']','{':'}','"':'"',"'":"'"};
+function globalTheme(){
+  if(document.documentElement.getAttribute('data-theme')==='light')return'light';
+  try{return localStorage.getItem('lmsTheme')==='light'?'light':'dark'}catch(e){return'dark'}
+}
 function create(host,o){
   host.innerHTML='<div class="ed2"><div class="gut2"><div class="gin"></div></div><div class="cw"><div class="hl" aria-hidden="true"></div><textarea class="ta" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Code editor"></textarea></div></div>';
   const ed=host.firstChild,ta=host.querySelector('.ta'),hl=host.querySelector('.hl'),gin=host.querySelector('.gin');
-  let lang=o.lang||'PYTHON',fs=o.fontSize||14,cur=-1;
+  let lang=o.lang||'PYTHON',fs=o.fontSize||14,cur=-1,theme=(o.theme==='light'||o.theme==='dark')?o.theme:globalTheme();
   const lh=()=>Math.round(fs*1.57);
+  function applyTheme(t){
+    theme=t==='light'?'light':'dark';
+    ed.setAttribute('data-editor-theme',theme);
+    ed.style.colorScheme=theme;
+    ta.style.colorScheme=theme;
+  }
+  const obs=new MutationObserver(()=>{const next=globalTheme();if(next!==theme)applyTheme(next)});
+  obs.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
   function style(){ed.style.setProperty('--fs',fs+'px');ed.style.setProperty('--lh',lh()+'px')}
   function curLine(){return ta.value.slice(0,ta.selectionStart).split('\n').length-1}
   function pos(){hl.style.transform=`translate(${-ta.scrollLeft}px,${-ta.scrollTop}px)`;gin.style.transform=`translateY(${-ta.scrollTop}px)`;const l=curLine();if(l!==cur){const old=gin.children[cur],nw=gin.children[l];old&&old.classList.remove('on');nw&&nw.classList.add('on');cur=l}}
@@ -73,7 +85,7 @@ function create(host,o){
       const nxt=v[s]||'\n',prv=v[s-1]||'';
       if(/[\s)\]}]/.test(nxt)&&!(q&&/\w/.test(prv))){e.preventDefault();ins(e.key+PAIRS[e.key],s,en);ta.setSelectionRange(s+1,s+1)}}
   });
-  style();ta.value=o.value||'';paint();
-  return{el:host,ta,getValue:()=>ta.value,setValue(v){ta.value=v;ta.scrollTop=0;ta.scrollLeft=0;paint()},setLang(l){lang=l;paint()},setFont(n){fs=Math.max(10,Math.min(22,n));style();paint()},getFont:()=>fs,focus:()=>ta.focus()}}
+  applyTheme(theme);style();ta.value=o.value||'';paint();
+  return{el:host,ta,getValue:()=>ta.value,setValue(v){ta.value=v;ta.scrollTop=0;ta.scrollLeft=0;paint()},setLang(l){lang=l;paint()},setFont(n){fs=Math.max(10,Math.min(22,n));style();paint()},getFont:()=>fs,setTheme(t){applyTheme(t)},getTheme:()=>theme,destroy(){obs.disconnect()},focus:()=>ta.focus()}}
 window.Editor={create,highlight};
 })();
