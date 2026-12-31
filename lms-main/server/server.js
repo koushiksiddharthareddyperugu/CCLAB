@@ -462,7 +462,7 @@ function detail(u, cid, req = null, res = null) {
     const locked = live && sebState.required && !sebState.verified;
     const o = {
       id: p.id,
-      title: locked ? 'Locked — Open in Safe Exam Browser' : p.title,
+      title: locked ? 'Problem locked' : p.title,
       level: p.level,
       points: p.points,
       timeLimitMs: p.time_limit_ms || 2000,
