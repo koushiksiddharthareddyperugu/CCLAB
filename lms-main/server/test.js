@@ -1,9 +1,28 @@
 'use strict';
 /* Run: node --no-warnings test.js   (uses a temporary in-memory database) */
 process.env.LMS_DB=':memory:';
-const {server,ready}=require('./server');const {db}=require('./db');
+const {server,ready}=require('./server');const {db}=require('./db');const seb=require('./seb');
 let pass=0,fail=0;const T=(n,c,x)=>{c?pass++:(fail++,console.log('  FAIL',n,x===undefined?'':JSON.stringify(x).slice(0,300)));if(c&&process.env.V)console.log('  ok  ',n)};
-let BASE;const call=async(m,p,b,t)=>{try{const r=await fetch(BASE+p,{method:m,headers:{'Content-Type':'application/json',...(t?{Authorization:'Bearer '+t}:{})},body:b===undefined?undefined:(typeof b==='string'?b:JSON.stringify(b))});let j={};try{j=await r.json()}catch(e){}return{s:r.status,j}}catch(e){return{s:0,j:{error:String(e.message)}}}};
+let BASE;
+const ckCache=new Map();
+const ckFor=(p)=>{
+  let scope='#contests';
+  const mc=/^\/api\/contests\/([^/]+)/.exec(p);
+  const mq=/^\/api\/quizzes\/([^/]+)/.exec(p);
+  if(mc)scope=`#contest/${mc[1]}`;else if(mq)scope=`#quiz/${mq[1]}`;
+  const startUrl=`${BASE}/${scope}`;
+  if(!ckCache.has(startUrl))ckCache.set(startUrl,seb.computeConfigKey(startUrl,{}));
+  return seb.sha256Hex(BASE+p+ckCache.get(startUrl));
+};
+const call=async(m,p,b,t,noSeb=false)=>{
+  try{
+    const hdr={'Content-Type':'application/json',...(t?{Authorization:'Bearer '+t}:{})};
+    if(!noSeb&&/^\/api\/(contests|quizzes)/.test(p)){hdr['User-Agent']='Mozilla/5.0 (Windows NT 10.0) SEB/3.10.3';hdr['X-SafeExamBrowser-ConfigKeyHash']=ckFor(p);}
+    const r=await fetch(BASE+p,{method:m,headers:hdr,body:b===undefined?undefined:(typeof b==='string'?b:JSON.stringify(b))});
+    let j={};try{j=await r.json()}catch(e){}
+    return{s:r.status,j};
+  }catch(e){return{s:0,j:{error:String(e.message)}}}
+};
 const J=a=>a.join('\n');
 const PY={A:"import sys\nt=sys.stdin.read().split();n=int(t[0]);a=list(map(int,t[1:1+n]));print(max(a)-min(a))",
 B:"s=input().strip()\nprint('YES' if s==s[::-1] else 'NO')",
@@ -49,6 +68,7 @@ for(let i=0;i<9;i++)await call('POST','/api/auth/login',{email:'zz@zz.com',passw
 const CP='/api/contests/cie1';
 r=await call('GET',CP,undefined,tok);T('detail before entering: no statements',r.s===200&&r.j.attempt===null&&r.j.problems.length===6&&!r.j.problems[0].description);
 T('run before enter 403',(await call('POST',CP+'/problems/A/run',{language:'PYTHON',code:PY.A},tok)).s===403);
+T('enter blocked without SEB 403',(await call('POST',CP+'/enter',{},tok,true)).s===403);
 r=await call('POST',CP+'/enter',{},tok);T('enter live',r.j.attempt.status==='live'&&r.j.attempt.timeLeftMs>6.5e6&&r.j.problems[0].summary);
 const raw=JSON.stringify(r.j);const hidden=db.prepare("SELECT input,expected FROM tests WHERE kind='hidden'").all();
 T('hidden tests never leak in API',!hidden.some(h=>h.input.trim().length>8&&raw.includes(h.input.trim().slice(0,40))));

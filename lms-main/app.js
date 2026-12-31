@@ -27,7 +27,7 @@ const head=(t,s)=>`<h1 class="ph">${t}</h1><p class="ps">${s}</p>`;
 const SEL=(l,w)=>`<span class="sel" style="min-width:${w||116}px">${l}${ico('chevdown',14)}</span>`;
 const stat=(t,v,f,i)=>`<div class="stat"><div class="srow"><div><div class="st">${t}</div><div class="sv">${v}</div></div><span class="sico">${i}</span></div><div class="sf">${f}</div></div>`;
 
-let OV=null,OV_LOADING=false,OV_ERR=null,CRS_TAB='all',CRS_Q='',CRS_SORT='new',ASG_TAB='all',ASG_Q='',ASG_SORT='due',ASG_CRS='all',QZ_TYPE='all',QZ_PROG='all',QZ_PRS='all',QZ_CRS='all',QZ_SORT='default',PROF_TAB='general',ADMIN_USERS=null;
+let OV=null,OV_LOADING=false,OV_ERR=null,CRS_TAB='all',CRS_Q='',CRS_SORT='new',ASG_TAB='all',ASG_Q='',ASG_SORT='due',ASG_CRS='all',QZ_TYPE='all',QZ_PROG='all',QZ_PRS='all',QZ_CRS='all',QZ_SORT='default',PROF_TAB='general',ADMIN_USERS=null,ADMIN_SEB=null,ADMIN_AUDIT=null,ADMIN_SEB_ERR=null;
 const ovErrCard=(msg)=>`<div class="card" style="text-align:center;padding:32px 24px"><b style="color:var(--err)">${escH(msg||'Could not load data')}</b><p class="mut" style="margin:8px 0 16px">Check your connection and try again.</p><button class="pbtn" onclick="APP.refreshOverview()">Retry</button></div>`;
 
 const relTime=ms=>{
@@ -193,7 +193,7 @@ quizzes:()=>{
   }else{
     btn=`<button class="qz-start" onclick="Quiz.startStandalone('${escH(q.id)}')">${inProg?'Resume quiz':'Start quiz'}</button>`;
   }
-  return`<div class="ccard qc"><div class="qh"><div class="qt-col"><b title="${escH(q.title)}">${escH(q.title)}</b><p class="cc-s" title="${escH(q.subject)}">${escH(q.subject)}</p></div><span class="qb">${badge}<span class="cc-c">${escH(q.kind)}</span></span></div>${q.description?`<p class="cc-d qd">${escH(q.description)}</p>`:''}<div class="cc-st"><span>${ico('clip',13)}${q.questionCount} questions</span>${q.timeLimitMin?`<span>${ico('clock',13)}${q.timeLimitMin} min</span>`:''}${!q.closedLabel?`<span>${ico('trophy',13)}${q.xpReward} XP</span>`:''}</div>${q.closedLabel?`<div class="cc-st" style="margin-top:8px"><span>${ico('clock',13)}${escH(q.closedLabel)}</span><span>${ico('trophy',13)}${q.xpReward} XP</span></div>`:''}${scoreLine}<div class="qc-bot">${btn}</div></div>`;
+  return`<div class="ccard qc"><div class="qh"><div class="qt-col"><b title="${escH(q.title)}">${escH(q.title)}</b><p class="cc-s" title="${escH(q.subject)}">${escH(q.subject)}</p></div><span class="qb">${badge}<span class="cc-c">${escH(q.kind)}</span></span></div>${q.description?`<p class="cc-d qd">${escH(q.description)}</p>`:''}<div class="cc-st"><span>${ico('clip',13)}${q.questionCount} questions</span>${q.timeLimitMin?`<span>${ico('clock',13)}${q.timeLimitMin} min</span>`:''}${!q.closedLabel?`<span>${ico('trophy',13)}${q.xpReward} XP</span>`:''}</div>${q.closedLabel?`<div class="cc-st" style="margin-top:8px"><span>${ico('clock',13)}${escH(q.closedLabel)}</span><span>${ico('trophy',13)}${q.xpReward} XP</span></div>`:''}<div style="margin-top:8px"><span class="seb-chip">${ico('lock',11)} SEB Required</span></div>${scoreLine}<div class="qc-bot">${btn}</div></div>`;
 }).join('')}</div>`;
 },
 quiz:()=>'<div id="arena" class="a2 qz-arena"></div>',
@@ -293,6 +293,7 @@ profile:()=>{
   const recent=OV?OV.recentActivity:[];
   const isAdmin=ROLE()==='admin';
   if(isAdmin&&PROF_TAB==='admin'&&!ADMIN_USERS)APP.loadAdminUsers();
+  if(isAdmin&&PROF_TAB==='seb'&&!ADMIN_SEB)APP.loadAdminSeb();
 
   let tabBody='';
   if(PROF_TAB==='activity'){
@@ -302,13 +303,23 @@ profile:()=>{
   }else if(PROF_TAB==='security'){
     tabBody=`<div class="card"><h3>Password &amp; security</h3><p class="mut" style="margin:4px 0 16px">Passwords are hashed with Argon2id. Changing your password signs out any other active sessions.</p><div class="g2e"><div><label class="mut" for="cp_cur">Current password</label><input id="cp_cur" type="password" class="li" style="margin-top:6px" placeholder="Current password"></div><div><label class="mut" for="cp_new">New password (6+ characters)</label><input id="cp_new" type="password" class="li" style="margin-top:6px" placeholder="New password"></div></div><div style="margin-top:16px"><button class="pbtn" onclick="APP.changePassword()">Update password</button></div></div>`;
   }else if(isAdmin&&PROF_TAB==='admin'){
-    tabBody=`<div class="card"><h3>User &amp; role management</h3><p class="mut" style="margin:4px 0 16px">Manage registered user roles across BMSCE LMS.</p>${ADMIN_USERS?`<table><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Change role</th></tr>${ADMIN_USERS.map(u=>`<tr><td>#${u.id}</td><td><b>${escH(u.name)}</b></td><td>${escH(u.email)}</td><td><span class="chip">${escH(u.role)}</span></td><td><select class="sel" style="width:126px;height:34px" onchange="APP.adminSetRole(${u.id},this.value)" ${u.id===USER_OBJ().id?'disabled':''}>${['student','faculty','admin'].map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></td></tr>`).join('')}</table>`:'<p class="mut">Loading users…</p>'}</div>`;
+    tabBody=`<div class="card"><h3>User &amp; role management</h3><p class="mut" style="margin:4px 0 16px">Manage registered user roles across BMSCE LMS.</p>${ADMIN_USERS?`<div style="overflow-x:auto"><table><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Change role</th></tr>${ADMIN_USERS.map(u=>`<tr><td>#${u.id}</td><td><b>${escH(u.name)}</b></td><td>${escH(u.email)}</td><td><span class="chip">${escH(u.role)}</span></td><td><select class="sel" style="width:126px;height:34px" onchange="APP.adminSetRole(${u.id},this.value)" ${u.id===USER_OBJ().id?'disabled':''}>${['student','faculty','admin'].map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></td></tr>`).join('')}</table></div>`:'<p class="mut">Loading users…</p>'}</div>`;
+  }else if(isAdmin&&PROF_TAB==='seb'){
+    const sebData=ADMIN_SEB;
+    const logs=(ADMIN_AUDIT&&ADMIN_AUDIT.logs)||[];
+    const sess=(ADMIN_AUDIT&&ADMIN_AUDIT.sessions)||[];
+    tabBody=`<div class="card"><div class="row" style="flex-wrap:wrap;gap:10px;margin-bottom:14px"><div><h3>Safe Exam Browser (SEB) &amp; Exam Security Policy</h3><p class="mut" style="margin-top:4px">Global mandatory SEB protection is active for all SEE, CIE, coding contests, and MCQ examinations. Manage approved exam configurations, Browser Exam Keys, download .seb files, and monitor verification logs.</p></div><button class="vbtn" onclick="APP.loadAdminSeb()">Refresh</button></div>${ADMIN_SEB_ERR?`<p style="color:var(--err)">${escH(ADMIN_SEB_ERR)}</p>`:sebData?`<div class="seb-banner ok" style="margin-bottom:14px"><div><b>${ico('shieldcheck',15)} Global Mandatory SEB Protection Active</b><div class="mut" style="margin-top:3px">Every examination (SEE, CIE, Coding, and MCQs) requires a verified SEB session. Mandatory enforcement cannot be disabled.</div></div><span class="seb-pill ok">Mandatory</span></div><div style="overflow-x:auto"><table><tr><th>Contest</th><th>Exam Mode</th><th>SEB Policy</th><th>BEK Policy</th><th>Active Sessions</th><th>Denied</th><th>Actions</th></tr>${sebData.contests.map(ct=>{
+      const s=ct.seb||{};
+      return`<tr><td><b>${escH(ct.title)}</b><div class="mut" style="font-size:12px">${escH(ct.id)} · CK: <code>${escH((s.computedConfigKey||'').slice(0,14))}…</code></div></td><td><span class="seb-chip">${escH(ct.mode)}</span></td><td><b style="color:var(--grn)">Always Mandatory</b></td><td>${s.requireBek?`Required (${(s.browserExamKeys||[]).length} key${(s.browserExamKeys||[]).length===1?'':'s'})`:'<span class="mut">Config Key only</span>'}</td><td>${s.activeSessions||0}</td><td>${s.deniedCount||0}</td><td style="white-space:nowrap"><button class="vbtn" style="height:32px;padding:0 12px;margin-right:6px" onclick="APP.editSebContestModal('${escH(ct.id)}')">Configure</button><a class="vbtn" style="display:inline-flex;align-items:center;height:32px;padding:0 10px;text-decoration:none" href="/api/seb-config?contest=${encodeURIComponent(ct.id)}" download>.seb</a></td></tr>`;
+    }).join('')}</table></div>`:'<p class="mut">Loading SEB contest settings…</p>'}</div>
+    <div class="card"><div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:8px"><div><h3>Active SEB Sessions (${sess.length})</h3><p class="mut" style="margin-top:2px">Live server-verified exam sessions bound to contest and browser keys.</p></div></div>${sess.length?`<div style="overflow-x:auto"><table><tr><th>Student</th><th>Contest</th><th>Method</th><th>SEB Version</th><th>Last Active</th><th>Expires</th></tr>${sess.map(x=>`<tr><td><b>${escH(x.user_name||x.user_email||'')}</b><div class="mut" style="font-size:12px">${escH(x.user_email||'')}</div></td><td>${escH(x.contest_id)}</td><td><span class="chip">${escH(x.method)}</span></td><td>${escH(x.seb_version||'—')}</td><td>${relTime(x.last_seen_at)}</td><td>${new Date(x.expires_at).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}</td></tr>`).join('')}</table></div>`:'<p class="mut">No active SEB sessions yet.</p>'}</div>
+    <div class="card"><h3>SEB Verification &amp; Security Audit Log</h3><p class="mut" style="margin:4px 0 12px">Tracks successful verifications, denied standard-browser attempts, expired sessions, and admin configuration changes.</p>${logs.length?`<div style="overflow-x:auto"><table><tr><th>Time</th><th>User</th><th>Contest</th><th>Action</th><th>Status</th><th>Reason / Method</th></tr>${logs.map(l=>`<tr><td style="white-space:nowrap">${relTime(l.created_at)}</td><td>${escH(l.user_email||'anonymous')}</td><td>${escH(l.contest_id||'—')}</td><td>${escH(l.action)}</td><td><span class="${l.status==='verified'?'ok':l.status==='denied'||l.status==='expired'?'bad':'chip'}">${escH(l.status)}</span></td><td><span class="mut">${escH(l.reason||l.method||'—')}</span></td></tr>`).join('')}</table></div>`:'<p class="mut">No SEB audit events recorded yet.</p>'}</div>`;
   }else{
     tabBody=`<div class="card"><h3>General information</h3><p class="mut" style="margin:4px 0 16px">Update your display name and profile photo URL.</p><div class="g2e"><div><label class="mut" for="pf_nm">Display name</label><input id="pf_nm" class="li" style="margin-top:6px" value="${escH(NAME())}" maxlength="80"></div><div><label class="mut">Email address</label><input class="li" style="margin-top:6px;opacity:.72" value="${escH(EMAIL())}" readonly></div></div><div style="margin-top:12px"><label class="mut" for="pf_pic">Profile picture URL (optional https:// link)</label><input id="pf_pic" class="li" style="margin-top:6px" value="${escH(AVATAR())}" placeholder="https://example.com/avatar.png"></div><div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap"><button class="pbtn" onclick="APP.saveProfile()">Save changes</button></div></div>`;
   }
 
   return`${head('My profile','Manage your account details, activity, achievements, and security settings')}<div class="card"><div class="row" style="justify-content:flex-start;gap:16px;flex-wrap:wrap"><span class="av" style="width:58px;height:58px;font-size:19px;overflow:hidden;border:1px solid var(--bd)">${AV_HTML()}</span><div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:18px">${escH(NAME())}</b><span class="chip">${escH(ROLE_LABEL())}</span></div><div class="mut" style="margin-top:3px">${escH(EMAIL())} · ${(OV?OV.xp:0).toLocaleString()} XP · Level ${OV?OV.level:1}</div></div></div></div>
-<div class="ctabs"><span class="${PROF_TAB==='general'?'on':''}" onclick="APP.profTab('general')">General</span><span class="${PROF_TAB==='activity'?'on':''}" onclick="APP.profTab('activity')">Activity &amp; streak</span><span class="${PROF_TAB==='badges'?'on':''}" onclick="APP.profTab('badges')">Badges (${earnedCnt})</span><span class="${PROF_TAB==='security'?'on':''}" onclick="APP.profTab('security')">Password &amp; security</span>${isAdmin?`<span class="${PROF_TAB==='admin'?'on':''}" onclick="APP.profTab('admin')">Admin users</span>`:''}<span onclick="APP.toggleTheme()">${APP.getTheme()==='light'?'Dark':'Light'} mode</span></div>${tabBody}`;
+<div class="ctabs"><span class="${PROF_TAB==='general'?'on':''}" onclick="APP.profTab('general')">General</span><span class="${PROF_TAB==='activity'?'on':''}" onclick="APP.profTab('activity')">Activity &amp; streak</span><span class="${PROF_TAB==='badges'?'on':''}" onclick="APP.profTab('badges')">Badges (${earnedCnt})</span><span class="${PROF_TAB==='security'?'on':''}" onclick="APP.profTab('security')">Password &amp; security</span>${isAdmin?`<span class="${PROF_TAB==='admin'?'on':''}" onclick="APP.profTab('admin')">Admin users</span><span class="${PROF_TAB==='seb'?'on':''}" onclick="APP.profTab('seb')">SEB &amp; Contests</span>`:''}<span onclick="APP.toggleTheme()">${APP.getTheme()==='light'?'Dark':'Light'} mode</span></div>${tabBody}`;
 }
 });
 
@@ -345,7 +356,7 @@ function showModal(html,maxW='560px'){
 
 window.APP={
   get overview(){return OV},
-  clearOverview(){OV=null;OV_LOADING=false;OV_ERR=null;ADMIN_USERS=null;syncHeaderStats()},
+  clearOverview(){OV=null;OV_LOADING=false;OV_ERR=null;ADMIN_USERS=null;ADMIN_SEB=null;ADMIN_AUDIT=null;ADMIN_SEB_ERR=null;syncHeaderStats()},
   async refreshOverview(silent=false){
     if(!TOK.get()||!window.api)return;
     OV_LOADING=true;
@@ -523,6 +534,79 @@ window.APP={
     if(!r.ok){window.CT&&CT.toast(r.data.error||'Could not update role');render();return}
     window.CT&&CT.toast(`Updated user #${uid} role to ${role}`);
     await APP.loadAdminUsers();
+  },
+
+  openAdminSeb(){
+    PROF_TAB='seb';
+    location.hash='profile';
+    APP.loadAdminSeb();
+    render();
+  },
+
+  async loadAdminSeb(){
+    ADMIN_SEB_ERR=null;
+    const [r1,r2]=await Promise.all([api('GET','/admin/contests'),api('GET','/admin/seb/audit')]);
+    if(r1.ok&&r1.data)ADMIN_SEB=r1.data;else ADMIN_SEB_ERR=(r1.data&&r1.data.error)||'Could not load SEB settings';
+    if(r2.ok&&r2.data)ADMIN_AUDIT=r2.data;
+    render();
+  },
+
+  editSebContestModal(cid){
+    const ct=ADMIN_SEB&&ADMIN_SEB.contests&&ADMIN_SEB.contests.find(x=>x.id===cid);
+    if(!ct)return;
+    const s=ct.seb||{},st=s.settings||{};
+    showModal(`<div class="a2mh"><div><b>SEB Security · ${escH(ct.title)}</b><div class="mut" style="font-size:12px">Contest ID: ${escH(ct.id)} · Current mode: ${escH(ct.mode)}</div></div><button class="a2ib" onclick="this.closest('.mdl2').remove()">✕</button></div>
+    <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
+      <div class="g2e">
+        <div><label class="mut" style="display:block;margin-bottom:4px">Additional proctoring overlay</label><select id="sb_proc" class="li"><option value="NONE" ${ct.proctoring==='NONE'?'selected':''}>SEB Required Only</option><option value="BASIC" ${ct.proctoring==='BASIC'?'selected':''}>SEB + Basic Proctoring (Tab / Copy logs)</option><option value="STANDARD" ${ct.proctoring==='STANDARD'?'selected':''}>SEB + Standard Proctoring</option></select></div>
+        <div style="display:flex;align-items:flex-end;padding-bottom:8px"><span class="seb-chip">${ico('lock',12)} Safe Exam Browser: Always Mandatory</span></div>
+      </div>
+      <div class="seb-box"><div><b>Computed Config Key (CK):</b> <code style="word-break:break-all">${escH(s.computedConfigKey||'—')}</code></div><div class="mut" style="font-size:12px;margin-top:4px">Derived canonically from this contest's <code>.seb</code> configuration (never exposed to students).</div></div>
+      <div><label class="mut" style="display:block;margin-bottom:4px">Permitted SEB versions (comma-separated prefixes, blank = any)</label><input id="sb_ver" class="li" value="${escH((s.permittedVersions||[]).join(', '))}" placeholder="e.g. 3.7, 3.8, 3.9, 3.10"></div>
+      <div class="g2e">
+        <div style="display:flex;align-items:center"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input id="sb_reqbek" type="checkbox" ${s.requireBek?'checked':''} style="width:17px;height:17px;accent-color:var(--acc)"> <span>Require Browser Exam Key (BEK)</span></label></div>
+        <div><label class="mut" style="display:block;margin-bottom:4px">Quit password (optional, blank preserves existing)</label><input id="sb_quitpw" type="password" class="li" placeholder="Set SEB quit/unlock password"></div>
+      </div>
+      <div><label class="mut" style="display:block;margin-bottom:4px">Allowed Browser Exam Keys (64-char SHA-256 hex, one per line or comma-separated)</label><textarea id="sb_beks" class="li" style="height:68px;padding:8px;font-family:var(--mono);font-size:12px" placeholder="64-hex Browser Exam Key(s) from SEB Config Tool">${escH((s.browserExamKeys||[]).join('\n'))}</textarea></div>
+      <div><label class="mut" style="display:block;margin-bottom:4px">Custom Config Key override (optional 64-char SHA-256 hex)</label><input id="sb_ck" class="li" style="font-family:var(--mono);font-size:12px" value="${escH(s.customConfigKey||'')}" placeholder="Optional 64-hex Config Key override"></div>
+      <div class="g2e" style="gap:8px">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input id="sb_fs" type="checkbox" ${st.browserViewMode!==0?'checked':''}> Fullscreen Kiosk View</label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input id="sb_quit" type="checkbox" ${st.allowQuit!==false?'checked':''}> Allow Quit SEB</label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input id="sb_clip" type="checkbox" ${st.enablePrivateClipboard!==false?'checked':''}> Private Clipboard</label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input id="sb_dev" type="checkbox" ${st.allowDeveloperConsole?'checked':''}> Allow DevTools</label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input id="sb_scr" type="checkbox" ${st.allowScreenCapture?'checked':''}> Allow Screen Capture</label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input id="sb_rev" type="checkbox"> Revoke existing active SEB sessions</label>
+      </div>
+    </div>
+    <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+      <a class="vbtn" style="display:inline-flex;align-items:center;text-decoration:none" href="/api/seb-config?contest=${encodeURIComponent(ct.id)}" download>Download .seb Config</a>
+      <div style="display:flex;gap:8px"><button class="vbtn" onclick="this.closest('.mdl2').remove()">Cancel</button><button class="pbtn" onclick="APP.saveSebContest('${escH(ct.id)}')">Save SEB Settings</button></div>
+    </div>`,'680px');
+  },
+
+  async saveSebContest(cid){
+    const body={
+      proctoring:document.getElementById('sb_proc').value,
+      permittedVersions:document.getElementById('sb_ver').value,
+      requireBek:document.getElementById('sb_reqbek').checked,
+      browserExamKeys:document.getElementById('sb_beks').value,
+      customConfigKey:document.getElementById('sb_ck').value,
+      revokeExisting:document.getElementById('sb_rev').checked,
+      settings:{
+        browserViewMode:document.getElementById('sb_fs').checked?1:0,
+        allowQuit:document.getElementById('sb_quit').checked,
+        enablePrivateClipboard:document.getElementById('sb_clip').checked,
+        allowDeveloperConsole:document.getElementById('sb_dev').checked,
+        allowScreenCapture:document.getElementById('sb_scr').checked
+      }
+    };
+    const qp=document.getElementById('sb_quitpw').value;
+    if(qp&&qp.trim())body.quitPassword=qp.trim();
+    const r=await api('PATCH',`/admin/contests/${encodeURIComponent(cid)}/seb`,body);
+    if(!r.ok)return window.CT&&CT.toast(r.data.error||'Could not save SEB settings');
+    const m=document.getElementById('lmsMdl');if(m)m.remove();
+    window.CT&&CT.toast('SEB settings updated');
+    await APP.loadAdminSeb();
   },
 
   joinSession(){

@@ -11,9 +11,28 @@ const SECT=[['approach','Our approach','AI that assists. People who decide.',[['
 ['trust','Trust & security','Integrity by design.',[['Proctoring','Fullscreen, tab and paste monitoring.'],['Access control','Role-based permissions for every user.'],['Privacy','Student data stays within the institution.']]]];
 const toast=m=>window.CT&&CT.toast(m);
 
+window.SEB_JS_PROOF=null;window.SEB_TOKEN=null;
+function captureSebJsKeys(){
+  try{
+    if(window.SafeExamBrowser&&window.SafeExamBrowser.security&&typeof window.SafeExamBrowser.security.updateKeys==='function'){
+      window.SafeExamBrowser.security.updateKeys((ck,bek)=>{
+        window.SEB_JS_PROOF={ck:ck||'',bek:bek||'',url:location.href.split('#')[0]};
+      });
+    }
+  }catch(e){}
+}
+captureSebJsKeys();
+
 window.api=async(method,url,body)=>{
+  captureSebJsKeys();
   const t=TOK.get();
   const hdr={'Content-Type':'application/json',...(t&&t!=='cookie'?{Authorization:'Bearer '+t}:{})};
+  if(window.SEB_TOKEN)hdr['X-SEB-Token']=window.SEB_TOKEN;
+  if(window.SEB_JS_PROOF){
+    if(window.SEB_JS_PROOF.ck)hdr['X-SEB-JS-CK']=window.SEB_JS_PROOF.ck;
+    if(window.SEB_JS_PROOF.bek)hdr['X-SEB-JS-BEK']=window.SEB_JS_PROOF.bek;
+    if(window.SEB_JS_PROOF.url)hdr['X-SEB-JS-URL']=window.SEB_JS_PROOF.url;
+  }
   try{
     const r=await fetch('/api'+url,{method,credentials:'same-origin',headers:hdr,body:body===undefined?undefined:JSON.stringify(body)});
     let d={};try{d=await r.json()}catch(e){}

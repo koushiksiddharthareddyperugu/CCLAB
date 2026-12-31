@@ -129,10 +129,14 @@ const Quiz=window.Quiz={
     const r=await window.api('POST',`/quizzes/${encodeURIComponent(cid)}/start`,{attemptKey:curAttempt});
     if(mounted!==root)return;
     if(!r.ok){
-      S.toast((r.data&&r.data.error)||'Could not load quiz');
+      const msg=(r.data&&r.data.error)||'Could not load quiz';
+      S.toast(msg);
       Quiz.forget();
       location.hash=mode==='standalone'?'quizzes':'contest/'+cid;
       render();
+      if(r.status===403&&/safe exam browser|seb|config key|browser exam key/i.test(msg)&&window.CT&&CT.sebModal){
+        CT.sebModal(cid,{required:true,verified:false,reason:msg},mode==='contest'?'contest':'quiz');
+      }
       return;
     }
     const d=r.data;
@@ -154,8 +158,6 @@ const Quiz=window.Quiz={
     qTimer=setInterval(tickQuiz,1000);
   },
   startStandalone(qid){
-    if(window.SEB_REQ&&window.CT&&!CT.isSeb()){CT.sebModal('');return}
-    if(!(window.CT&&CT.isSeb())){const d=document.documentElement,req=d.requestFullscreen||d.webkitRequestFullscreen;try{req&&Promise.resolve(req.call(d)).catch(()=>{})}catch(e){}}
     Quiz.forget();
     location.hash='quiz/'+qid;
   },

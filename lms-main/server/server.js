@@ -7,46 +7,18 @@ const lms = require('./lms');
 const mailer = require('./mailer');
 const J = require('./judge');
 const starters = require('./starters');
+const seb = require('./seb');
 
 const ready = seed();
 const HEALTH = J.detect();
 const PORT = +process.env.PORT || 3000, ROOT = path.join(__dirname, '..'), now = () => Date.now();
-const REQUIRE_SEB = process.env.REQUIRE_SEB === '1';
-function isSebReq(req) {
-  const ua = String(req.headers['user-agent'] || '');
-  return /\bSEB\b/i.test(ua) || Boolean(req.headers['x-safeexambrowser-requesthash'] || req.headers['x-safeexambrowser-configkeyhash']);
-}
-function checkSeb(req) {
-  if (REQUIRE_SEB && !isSebReq(req)) bad(403, 'Safe Exam Browser is required for this exam. Open it using the .seb config file.');
-}
-function sebPlist(startUrl) {
-  const escXml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>originatorVersion</key><string>SEB_3.7.0</string>
-  <key>startURL</key><string>${escXml(startUrl)}</string>
-  <key>browserViewMode</key><integer>1</integer>
-  <key>mainBrowserWindowWidth</key><string>100%</string>
-  <key>mainBrowserWindowHeight</key><string>100%</string>
-  <key>enableBrowserWindowToolbar</key><false/>
-  <key>hideBrowserWindowToolbar</key><true/>
-  <key>showTaskBar</key><false/>
-  <key>showReloadButton</key><true/>
-  <key>allowQuit</key><true/>
-  <key>ignoreExitKeys</key><false/>
-  <key>allowDeveloperConsole</key><false/>
-  <key>allowScreenCapture</key><false/>
-  <key>enablePrivateClipboard</key><true/>
-  <key>allowDictionaryLookup</key><false/>
-  <key>allowSpellCheck</key><false/>
-  <key>sendBrowserExamKey</key><true/>
-  <key>examSessionClearCookiesOnStart</key><false/>
-  <key>allowPreferencesWindow</key><false/>
-</dict>
-</plist>`;
-}
+const REQUIRE_SEB = true;
+const GLOBAL_SEB_MANDATORY = true;
+const SEB_SESSION_TTL_MS = Math.max(5 * 60e3, (+process.env.SEB_SESSION_TTL_MIN || 240) * 60e3);
+const SEB_OFFICIAL_URL = 'https://safeexambrowser.org/download_en.html';
+const SEB_GLOBAL_CONFIG_KEY = String(process.env.SEB_CONFIG_KEY || '').trim().toLowerCase();
+const SEB_GLOBAL_BEKS = seb.parseHexKeys(process.env.SEB_BROWSER_EXAM_KEYS || '');
+
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 function secHeaders(req) {
@@ -150,6 +122,276 @@ const requireRole = (c, ...roles) => {
   if (!c.u || !roles.includes(c.u.role)) bad(403, 'You do not have permission to perform this action');
 };
 
+/* ---- Safe Exam Browser (SEB) verification & session management ---- */
+const sebCookie = (req, sid, maxAgeSec) => `bmsce_seb=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${isHttps(req) ? '; Secure' : ''}`;
+
+function sebCandidateOrigins(req) {
+  const out = new Set();
+  if (req) out.add(reqOrigin(req));
+  const envUrl = String(process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+  if (envUrl) out.add(envUrl);
+  const rawHost = String((TRUST_PROXY && req && req.headers['x-forwarded-host']) || (req && req.headers.host) || '').split(',')[0].trim();
+  if (rawHost && /^[a-zA-Z0-9.:-]+$/.test(rawHost)) {
+    const scheme = (req && isHttps(req)) ? 'https' : 'http';
+    out.add(`${scheme}://${rawHost}`);
+    if (TRUST_PROXY) out.add(`https://${rawHost}`);
+  }
+  return [...out];
+}
+
+function logSebAudit(req, user, contestId, action, status, reason, extra = {}) {
+  try {
+    db.prepare(`
+      INSERT INTO seb_audit_logs(user_id,user_email,contest_id,action,status,reason,method,seb_version,ip,user_agent,details_json,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(
+      user ? user.id : null,
+      user ? user.email : null,
+      contestId || null,
+      action,
+      status,
+      String(reason || '').slice(0, 300),
+      extra.method || null,
+      extra.sebVersion || null,
+      req ? String(clientIp(req) || '').slice(0, 64) : null,
+      req ? String(req.headers['user-agent'] || '').slice(0, 220) : null,
+      extra.details ? JSON.stringify(extra.details).slice(0, 1000) : null,
+      now()
+    );
+  } catch (e) {}
+}
+
+function contestSebConfigForReq(req, ct) {
+  const cfg = seb.parseContestSebConfig(ct);
+  const required = GLOBAL_SEB_MANDATORY || REQUIRE_SEB || cfg.required;
+  const origins = sebCandidateOrigins(req);
+  const configKeys = new Set();
+  if (cfg.customConfigKey) configKeys.add(cfg.customConfigKey);
+  if (SEB_GLOBAL_CONFIG_KEY) configKeys.add(SEB_GLOBAL_CONFIG_KEY);
+  const rawId = ct && ct.id ? String(ct.id) : '';
+  const isQuizScope = rawId.startsWith('quiz:');
+  const cleanId = isQuizScope ? rawId.slice(5) : rawId;
+  for (const orig of origins) {
+    if (cleanId) {
+      configKeys.add(seb.computeConfigKey(`${orig}/#${isQuizScope ? 'quiz' : 'contest'}/${cleanId}`, cfg.settings));
+      if (!isQuizScope) configKeys.add(seb.computeConfigKey(`${orig}/#quiz/${cleanId}`, cfg.settings));
+    }
+    configKeys.add(seb.computeConfigKey(`${orig}/#contests`, cfg.settings));
+    configKeys.add(seb.computeConfigKey(`${orig}/#quizzes`, cfg.settings));
+  }
+  const configKeyList = [...configKeys].filter(Boolean);
+  const browserExamKeys = [...new Set([...cfg.browserExamKeys, ...SEB_GLOBAL_BEKS])];
+  const primaryHash = cleanId ? `#${isQuizScope ? 'quiz' : 'contest'}/${cleanId}` : '#contests';
+  const primaryStartUrl = origins[0] ? `${origins[0]}/${primaryHash}` : `http://localhost:${PORT}/${primaryHash}`;
+  return {
+    cfg,
+    required,
+    origins,
+    configKeys: configKeyList,
+    configSig: seb.sha256Hex(configKeyList.slice().sort().join('|')),
+    browserExamKeys,
+    primaryStartUrl,
+    primaryConfigKey: seb.computeConfigKey(primaryStartUrl, cfg.settings)
+  };
+}
+
+function contestModeLabel(required, info) {
+  const proc = String((info && info.proctoring) || 'BASIC').toUpperCase();
+  const hasProc = proc !== 'NONE' && proc !== 'OFF';
+  if (required && hasProc) return 'SEB + Proctored';
+  if (required) return 'SEB Required';
+  if (hasProc) return 'Proctored';
+  return 'Normal';
+}
+
+function publicSebDto(required, cfg, checkRes, info) {
+  return {
+    required: !!required,
+    verified: !!(checkRes && checkRes.verified),
+    method: (checkRes && checkRes.method) || '',
+    reason: (checkRes && checkRes.reason) || '',
+    sebVersion: (checkRes && checkRes.sebVersion) || null,
+    requireBek: !!(cfg && cfg.requireBek),
+    permittedVersions: (cfg && cfg.permittedVersions) || [],
+    mode: contestModeLabel(required, info),
+    officialDownloadUrl: SEB_OFFICIAL_URL,
+    expiresAt: (checkRes && checkRes.expiresAt) || null
+  };
+}
+
+function upsertSebSession(req, res, user, cid, meta) {
+  const ts = now(), exp = ts + SEB_SESSION_TTL_MS;
+  const cookies = parseCookies(req);
+  const existingSid = String(cookies.bmsce_seb || req.headers['x-seb-token'] || '').trim();
+  const ip = String(clientIp(req) || '').slice(0, 64);
+  const ua = String((req && req.headers['user-agent']) || '').slice(0, 220);
+
+  if (existingSid) {
+    const row = db.prepare('SELECT id,revoked_at FROM seb_sessions WHERE id=? AND user_id=? AND contest_id=?').get(existingSid, user.id, cid);
+    if (row && !row.revoked_at) {
+      db.prepare('UPDATE seb_sessions SET method=?,seb_version=?,config_key_hash=?,request_hash=?,ip=?,user_agent=?,last_seen_at=?,expires_at=? WHERE id=?')
+        .run(meta.method, meta.sebVersion || null, meta.configSig || null, meta.bekFlag ? '1' : null, ip, ua, ts, exp, existingSid);
+      return { sid: existingSid, expiresAt: exp, created: false };
+    }
+  }
+
+  const sid = crypto.randomBytes(24).toString('hex');
+  db.prepare('DELETE FROM seb_sessions WHERE expires_at<?').run(ts - 86400e3);
+  db.prepare('INSERT INTO seb_sessions(id,user_id,contest_id,method,seb_version,config_key_hash,request_hash,ip,user_agent,verified_at,last_seen_at,expires_at,revoked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)')
+    .run(sid, user.id, cid, meta.method, meta.sebVersion || null, meta.configSig || null, meta.bekFlag ? '1' : null, ip, ua, ts, ts, exp);
+  if (req && res) appendCookie(res, sebCookie(req, sid, Math.floor(SEB_SESSION_TTL_MS / 1000)));
+  return { sid, expiresAt: exp, created: true };
+}
+
+function resolveJsCandidateUrls(req, origins, rawJsUrl) {
+  const urls = new Set();
+  const addPathUrls = pathnameWithQuery => {
+    for (const o of origins) {
+      for (const u of seb.candidateUrls(o + pathnameWithQuery)) urls.add(u);
+    }
+  };
+  addPathUrls('/');
+  const candidates = [rawJsUrl, req && req.headers.referer].filter(Boolean);
+  for (const raw of candidates) {
+    try {
+      const u = new URL(String(raw));
+      addPathUrls(u.pathname + u.search);
+    } catch (e) {}
+  }
+  return [...urls];
+}
+
+function verifyContestSeb(req, res, user, ct, opts = {}) {
+  const info = parseInfo(ct && ct.info_json);
+  const { cfg, required, origins, configKeys, configSig, browserExamKeys } = contestSebConfigForReq(req, ct);
+  const cid = (ct && ct.id) || '__global__';
+  if (!required) {
+    return { cfg, info, ...publicSebDto(false, cfg, { verified: false }, info) };
+  }
+  if (!req || !user) {
+    return { cfg, info, ...publicSebDto(true, cfg, { verified: false, reason: 'Authentication required' }, info) };
+  }
+
+  const ua = String(req.headers['user-agent'] || '');
+  const uaVer = seb.extractSebVersion(ua);
+  const hdrCk = String(req.headers['x-safeexambrowser-configkeyhash'] || '').trim().toLowerCase();
+  const hdrBek = String(req.headers['x-safeexambrowser-requesthash'] || '').trim().toLowerCase();
+
+  // 1. Standard SEB HTTP header proof on the incoming request URL
+  if (hdrCk || hdrBek) {
+    const reqUrls = [];
+    for (const o of origins) reqUrls.push(...seb.candidateUrls(o + (req.url || '/')));
+    const proof = seb.verifyCryptographicProof({
+      urls: reqUrls,
+      configKeys,
+      browserExamKeys,
+      requireBek: cfg.requireBek,
+      permittedVersions: cfg.permittedVersions,
+      reqHeaderCk: hdrCk,
+      reqHeaderBek: hdrBek,
+      userAgent: ua
+    });
+    if (!proof.ok) {
+      if (opts.logFailure !== false) logSebAudit(req, user, cid, opts.action || 'verify', 'denied', proof.reason, { method: 'http_headers', sebVersion: proof.sebVersion });
+      return { cfg, info, ...publicSebDto(true, cfg, { verified: false, reason: proof.reason, sebVersion: proof.sebVersion, method: 'http_headers' }, info) };
+    }
+    const sess = upsertSebSession(req, res, user, cid, {
+      method: proof.method,
+      sebVersion: proof.sebVersion,
+      configSig,
+      bekFlag: proof.bekMatched
+    });
+    if (sess.created || opts.auditOnSuccess) {
+      logSebAudit(req, user, cid, opts.action || 'verify', 'verified', 'SEB HTTP headers verified', { method: proof.method, sebVersion: proof.sebVersion });
+    }
+    return { cfg, info, sessionId: sess.sid, ...publicSebDto(true, cfg, { verified: true, method: proof.method, sebVersion: proof.sebVersion, expiresAt: sess.expiresAt }, info) };
+  }
+
+  // 2. SEB WKWebView JavaScript API proof (SafeExamBrowser.security.updateKeys)
+  const b = opts.body || {};
+  const jsCk = String(req.headers['x-seb-js-ck'] || b.configKeyHash || '').trim().toLowerCase();
+  const jsBek = String(req.headers['x-seb-js-bek'] || b.browserExamKeyHash || '').trim().toLowerCase();
+  const jsUrl = String(req.headers['x-seb-js-url'] || b.pageUrl || '').trim();
+  if (jsCk || jsBek) {
+    const jsUrls = resolveJsCandidateUrls(req, origins, jsUrl);
+    const proof = seb.verifyCryptographicProof({
+      urls: jsUrls,
+      configKeys,
+      browserExamKeys,
+      requireBek: cfg.requireBek,
+      permittedVersions: cfg.permittedVersions,
+      reqHeaderCk: jsCk,
+      reqHeaderBek: jsBek,
+      userAgent: ua
+    });
+    if (!proof.ok) {
+      if (opts.logFailure !== false) logSebAudit(req, user, cid, opts.action || 'verify', 'denied', proof.reason, { method: 'js_api', sebVersion: proof.sebVersion });
+      return { cfg, info, ...publicSebDto(true, cfg, { verified: false, reason: proof.reason, sebVersion: proof.sebVersion, method: 'js_api' }, info) };
+    }
+    const sess = upsertSebSession(req, res, user, cid, {
+      method: 'js:' + proof.method,
+      sebVersion: proof.sebVersion,
+      configSig,
+      bekFlag: proof.bekMatched
+    });
+    if (sess.created || opts.auditOnSuccess) {
+      logSebAudit(req, user, cid, opts.action || 'verify', 'verified', 'SEB JS API keys verified', { method: 'js:' + proof.method, sebVersion: proof.sebVersion });
+    }
+    return { cfg, info, sessionId: sess.sid, ...publicSebDto(true, cfg, { verified: true, method: 'js:' + proof.method, sebVersion: proof.sebVersion, expiresAt: sess.expiresAt }, info) };
+  }
+
+  // 3. Bound active SEB session cookie/token (handles temporary reconnection drops & WKWebView reloads)
+  const sid = String(parseCookies(req).bmsce_seb || req.headers['x-seb-token'] || '').trim();
+  if (sid) {
+    const row = db.prepare('SELECT * FROM seb_sessions WHERE id=? AND user_id=? AND contest_id=?').get(sid, user.id, cid);
+    if (row) {
+      const ts = now();
+      if (row.revoked_at) {
+        const msg = 'Your Safe Exam Browser session was revoked. Reopen the exam using the .seb config file.';
+        if (opts.logFailure !== false) logSebAudit(req, user, cid, opts.action || 'session', 'denied', msg, { method: 'session', sebVersion: uaVer || row.seb_version });
+        return { cfg, info, ...publicSebDto(true, cfg, { verified: false, reason: msg, sebVersion: uaVer || row.seb_version }, info) };
+      }
+      if (row.expires_at <= ts) {
+        const msg = 'Your Safe Exam Browser session has expired. Reload the exam inside Safe Exam Browser to re-verify.';
+        if (opts.logFailure !== false) logSebAudit(req, user, cid, opts.action || 'session', 'expired', msg, { method: 'session', sebVersion: uaVer || row.seb_version });
+        return { cfg, info, ...publicSebDto(true, cfg, { verified: false, reason: msg, sebVersion: uaVer || row.seb_version }, info) };
+      }
+      if (row.config_key_hash && row.config_key_hash !== configSig) {
+        const msg = 'The SEB configuration for this contest was updated. Download and open the updated .seb config file.';
+        if (opts.logFailure !== false) logSebAudit(req, user, cid, opts.action || 'session', 'denied', msg, { method: 'session', sebVersion: uaVer || row.seb_version });
+        return { cfg, info, ...publicSebDto(true, cfg, { verified: false, reason: msg, sebVersion: uaVer || row.seb_version }, info) };
+      }
+      const verToCheck = uaVer || row.seb_version;
+      if (!seb.isVersionPermitted(verToCheck, cfg.permittedVersions)) {
+        const msg = `SEB version ${verToCheck || 'unknown'} is not permitted for this contest (allowed: ${cfg.permittedVersions.join(', ')}).`;
+        if (opts.logFailure !== false) logSebAudit(req, user, cid, opts.action || 'session', 'denied', msg, { method: 'session', sebVersion: verToCheck });
+        return { cfg, info, ...publicSebDto(true, cfg, { verified: false, reason: msg, sebVersion: verToCheck }, info) };
+      }
+      if (cfg.requireBek && row.request_hash !== '1') {
+        const msg = 'This contest now requires a verified Browser Exam Key (BEK). Reopen inside configured SEB.';
+        if (opts.logFailure !== false) logSebAudit(req, user, cid, opts.action || 'session', 'denied', msg, { method: 'session', sebVersion: verToCheck });
+        return { cfg, info, ...publicSebDto(true, cfg, { verified: false, reason: msg, sebVersion: verToCheck }, info) };
+      }
+      db.prepare('UPDATE seb_sessions SET last_seen_at=? WHERE id=?').run(ts, row.id);
+      return { cfg, info, sessionId: row.id, ...publicSebDto(true, cfg, { verified: true, method: 'session:' + row.method, sebVersion: verToCheck, expiresAt: row.expires_at }, info) };
+    }
+  }
+
+  // 4. Denied (explicitly reject UA-only spoofing or ordinary browsers)
+  const uaOnly = /\bSEB\b/i.test(ua);
+  const reason = uaOnly
+    ? 'SEB User-Agent detected without valid cryptographic Config Key / Browser Exam Key headers. Launch using the downloaded .seb config file.'
+    : 'Safe Exam Browser is required for this exam. Standard browsers are blocked — open this exam using the .seb config file.';
+  if (opts.logFailure) logSebAudit(req, user, cid, opts.action || 'access', 'denied', reason, { method: uaOnly ? 'ua_only' : 'browser', sebVersion: uaVer });
+  return { cfg, info, ...publicSebDto(true, cfg, { verified: false, reason, sebVersion: uaVer }, info) };
+}
+
+function requireContestSeb(req, res, user, ct, action = 'exam_api') {
+  const s = verifyContestSeb(req, res, user, ct, { action, logFailure: true });
+  if (s.required && !s.verified) bad(403, s.reason || 'Safe Exam Browser verification failed.');
+  return s;
+}
+
 const fails = new Map();
 function pruneMap(map, windowMs, isArr = false) {
   if (map.size < 2000) return;
@@ -210,23 +452,27 @@ function myStats(uid, cid) {
   return o;
 }
 
-function detail(u, cid) {
+function detail(u, cid, req = null, res = null) {
   const c = getContest(cid), a = sync(getAttempt(u.id, cid), c), live = !!a && a.status === 'live', my = myStats(u.id, cid);
-  const info = parseInfo(c.info_json);
+  const sebState = verifyContestSeb(req, res, u, c, { action: 'contest_detail', logFailure: false });
+  const info = sebState.info || parseInfo(c.info_json);
+  const canRevealProblems = live && (!sebState.required || sebState.verified);
   const probs = db.prepare('SELECT * FROM problems WHERE contest_id=? ORDER BY ord').all(cid).map(p => {
     const cnt = k => db.prepare('SELECT COUNT(*) n FROM tests WHERE contest_id=? AND problem_id=? AND kind=?').get(cid, p.id, k).n;
+    const locked = live && sebState.required && !sebState.verified;
     const o = {
       id: p.id,
-      title: p.title,
+      title: locked ? 'Locked — Open in Safe Exam Browser' : p.title,
       level: p.level,
       points: p.points,
       timeLimitMs: p.time_limit_ms || 2000,
       memoryMb: p.memory_mb || 256,
       sampleCount: cnt('sample'),
       hiddenCount: cnt('hidden'),
+      locked,
       my: my[p.id] || null
     };
-    if (live) {
+    if (canRevealProblems) {
       let meta = {};
       try { meta = JSON.parse(p.meta_json || '{}'); } catch (e) {}
       const sRows = db.prepare("SELECT input,expected,explanation FROM tests WHERE contest_id=? AND problem_id=? AND kind='sample' ORDER BY idx").all(cid, p.id);
@@ -255,7 +501,19 @@ function detail(u, cid) {
       maxSubs: c.max_subs,
       participants: c.participants,
       status: c.status,
-      info
+      info,
+      seb: {
+        required: sebState.required,
+        verified: sebState.verified,
+        method: sebState.method,
+        reason: sebState.reason,
+        sebVersion: sebState.sebVersion,
+        requireBek: sebState.requireBek,
+        permittedVersions: sebState.permittedVersions,
+        mode: sebState.mode,
+        officialDownloadUrl: sebState.officialDownloadUrl,
+        expiresAt: sebState.expiresAt
+      }
     },
     attempt: a ? { status: a.status, startedAt: a.started_at, timeLeftMs: a.status === 'live' ? Math.max(0, a.started_at + c.duration_ms - now()) : 0, quizDone: lms.isContestQuizDone(u.id, cid, a.started_at) } : null,
     problems: probs,
@@ -311,7 +569,19 @@ R('GET', '/api/health', c => {
   } catch (e) {
     bad(503, 'Database unavailable');
   }
-  return { ok: true, db: true, languages: HEALTH, node: process.version, sebRequired: REQUIRE_SEB, isSeb: isSebReq(c.req) };
+  const hdrCk = Boolean(c.req.headers['x-safeexambrowser-configkeyhash']);
+  const hdrBek = Boolean(c.req.headers['x-safeexambrowser-requesthash']);
+  return {
+    ok: true,
+    db: true,
+    languages: HEALTH,
+    node: process.version,
+    sebRequired: REQUIRE_SEB,
+    sebSupported: true,
+    sebHeaderDetected: hdrCk || hdrBek,
+    sebVersion: seb.extractSebVersion(c.req.headers['user-agent'] || ''),
+    officialDownloadUrl: SEB_OFFICIAL_URL
+  };
 }, false);
 
 function createSession(user, req, res) {
@@ -586,22 +856,76 @@ R('POST', '/api/assignments/:id/submissions/:sid/grade', c => {
   return { ok: true, assignments: lms.listAssignmentsForUser(c.u) };
 });
 
-R('GET', '/api/quizzes', c => ({ quizzes: lms.listQuizzesForUser(c.u.id) }));
+function resolveQuizSebContest(quizId) {
+  const qz = db.prepare('SELECT id,contest_id,title FROM quizzes WHERE id=?').get(quizId);
+  const linkedCid = (qz && qz.contest_id) || (db.prepare('SELECT 1 FROM contests WHERE id=?').get(quizId) ? quizId : null);
+  if (linkedCid) {
+    const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(linkedCid);
+    if (ct) return ct;
+  }
+  return { id: 'quiz:' + String(quizId || 'unknown'), title: (qz && qz.title) || String(quizId || 'Quiz'), seb_required: 1, seb_config_json: '{}', info_json: '{}' };
+}
+
+function requireQuizSebIfNeeded(c, action) {
+  const ct = resolveQuizSebContest(c.p.id);
+  requireContestSeb(c.req, c.res, c.u, ct, action);
+}
+
+R('GET', '/api/quizzes', c => {
+  const quizzes = lms.listQuizzesForUser(c.u.id).map(q => {
+    const ct = resolveQuizSebContest(q.id);
+    const s = verifyContestSeb(c.req, c.res, c.u, ct, { logFailure: false });
+    return Object.assign({}, q, { sebRequired: true, globalMandatorySeb: GLOBAL_SEB_MANDATORY, sebVerified: s.verified, sebMethod: s.method });
+  });
+  return { quizzes, globalMandatorySeb: GLOBAL_SEB_MANDATORY };
+});
+
+R('POST', '/api/quizzes/:id/seb-verify', c => {
+  const qz = db.prepare('SELECT id FROM quizzes WHERE id=?').get(c.p.id);
+  if (!qz) bad(404, 'Quiz not found');
+  const ct = resolveQuizSebContest(c.p.id);
+  const resState = verifyContestSeb(c.req, c.res, c.u, ct, {
+    action: 'quiz_seb_verify',
+    auditOnSuccess: true,
+    logFailure: true,
+    body: c.body
+  });
+  if (!resState.verified) {
+    bad(403, resState.reason || 'Safe Exam Browser verification failed.');
+  }
+  return {
+    ok: true,
+    seb: {
+      required: true,
+      globalMandatory: GLOBAL_SEB_MANDATORY,
+      verified: resState.verified,
+      method: resState.method,
+      sebVersion: resState.sebVersion,
+      requireBek: resState.requireBek,
+      permittedVersions: resState.permittedVersions,
+      mode: resState.mode,
+      officialDownloadUrl: resState.officialDownloadUrl,
+      expiresAt: resState.expiresAt
+    }
+  };
+});
 
 R('POST', '/api/quizzes/:id/start', c => {
-  checkSeb(c.req);
+  requireQuizSebIfNeeded(c, 'quiz_start');
   const r = lms.startOrResumeQuiz(c.u.id, c.p.id, c.body.attemptKey || 'standalone');
   if (r.error) bad(r.code || 400, r.error);
   return r;
 });
 
 R('POST', '/api/quizzes/:id/save', c => {
+  requireQuizSebIfNeeded(c, 'quiz_save');
   const r = lms.saveQuizProgress(c.u.id, c.p.id, c.body.attemptKey || 'standalone', c.body.answers, c.body.currentIdx);
   if (r.error) bad(r.code || 400, r.error);
   return r;
 });
 
 R('POST', '/api/quizzes/:id/submit', c => {
+  requireQuizSebIfNeeded(c, 'quiz_submit');
   const r = lms.submitQuizAttempt(c.u.id, c.p.id, c.body.attemptKey || 'standalone', c.body.answers);
   if (r.error) bad(r.code || 400, r.error);
   return r;
@@ -631,10 +955,152 @@ R('PATCH', '/api/admin/users/:id/role', c => {
   return { ok: true, user: formatUser(db.prepare('SELECT id,name,email,role,profile_picture,created_at,updated_at FROM users WHERE id=?').get(uid)) };
 });
 
+R('GET', '/api/admin/contests', c => {
+  requireRole(c, 'admin');
+  const ts = now();
+  const contests = db.prepare('SELECT * FROM contests ORDER BY rowid').all().map(x => {
+    const { cfg, required, primaryConfigKey, primaryStartUrl } = contestSebConfigForReq(c.req, x);
+    const info = parseInfo(x.info_json);
+    const activeSessions = db.prepare('SELECT COUNT(*) n FROM seb_sessions WHERE contest_id=? AND revoked_at IS NULL AND expires_at>?').get(x.id, ts).n;
+    const deniedCount = db.prepare("SELECT COUNT(*) n FROM seb_audit_logs WHERE contest_id=? AND status='denied'").get(x.id).n;
+    return {
+      id: x.id,
+      title: x.title,
+      status: x.status,
+      proctoring: String((info && info.proctoring) || 'BASIC').toUpperCase(),
+      mode: contestModeLabel(required, info),
+      seb: {
+        required: true,
+        globalMandatory: GLOBAL_SEB_MANDATORY,
+        explicitRequired: true,
+        globalForced: GLOBAL_SEB_MANDATORY,
+        requireBek: cfg.requireBek,
+        permittedVersions: cfg.permittedVersions,
+        browserExamKeys: cfg.browserExamKeys,
+        customConfigKey: cfg.customConfigKey,
+        settings: cfg.settings,
+        computedConfigKey: primaryConfigKey,
+        startUrl: primaryStartUrl,
+        activeSessions,
+        deniedCount,
+        updatedAt: cfg.updatedAt,
+        updatedBy: cfg.updatedBy
+      }
+    };
+  });
+  return { contests, globalForceSeb: GLOBAL_SEB_MANDATORY, globalMandatorySeb: GLOBAL_SEB_MANDATORY, officialDownloadUrl: SEB_OFFICIAL_URL };
+});
+
+R('PATCH', '/api/admin/contests/:cid/seb', c => {
+  requireRole(c, 'admin');
+  const ct = getContest(c.p.cid);
+  const prevCfg = seb.parseContestSebConfig(ct);
+  const prevInfo = parseInfo(ct.info_json);
+  const b = c.body || {};
+
+  if ('required' in b && b.required === false) {
+    bad(400, 'Safe Exam Browser is globally mandatory across all examinations and cannot be disabled.');
+  }
+  const required = 1;
+  const requireBek = b.requireBek !== undefined ? Boolean(b.requireBek) : prevCfg.requireBek;
+  const permittedVersions = b.permittedVersions !== undefined ? seb.parseVersions(b.permittedVersions) : prevCfg.permittedVersions;
+  const browserExamKeys = b.browserExamKeys !== undefined ? seb.parseHexKeys(b.browserExamKeys) : prevCfg.browserExamKeys;
+  const customConfigKey = b.customConfigKey !== undefined
+    ? (seb.parseHexKeys(b.customConfigKey)[0] || '')
+    : prevCfg.customConfigKey;
+
+  const incomingSettings = Object.assign({}, prevCfg.settings, (b.settings && typeof b.settings === 'object') ? b.settings : {});
+  if (typeof b.quitPassword === 'string') {
+    const qp = b.quitPassword.trim();
+    incomingSettings.quitPasswordHash = qp ? seb.sha256Hex(qp).toUpperCase() : '';
+  }
+  const settings = seb.sanitizeSettings(incomingSettings);
+  const ts = now();
+
+  const nextCfgObj = {
+    requireBek,
+    permittedVersions,
+    browserExamKeys,
+    customConfigKey,
+    settings,
+    updatedAt: ts,
+    updatedBy: c.u.email
+  };
+
+  let nextInfoJson = ct.info_json;
+  if (b.proctoring !== undefined) {
+    const pVal = String(b.proctoring || '').trim().toUpperCase();
+    if (!['NONE', 'BASIC', 'STANDARD'].includes(pVal)) bad(400, 'Proctoring must be NONE, BASIC, or STANDARD');
+    prevInfo.proctoring = pVal;
+    const baseTags = Array.isArray(prevInfo.tags) ? prevInfo.tags.filter(t => t !== 'Proctored' && t !== 'SEB Required') : [];
+    if (pVal !== 'NONE' && !baseTags.includes('Proctored')) baseTags.push('Proctored');
+    if (required && !baseTags.includes('SEB Required')) baseTags.push('SEB Required');
+    prevInfo.tags = baseTags;
+    nextInfoJson = JSON.stringify(prevInfo);
+  } else if (Array.isArray(prevInfo.tags)) {
+    const tags = prevInfo.tags.filter(t => t !== 'SEB Required');
+    if (required) tags.push('SEB Required');
+    prevInfo.tags = tags;
+    nextInfoJson = JSON.stringify(prevInfo);
+  }
+
+  db.prepare('UPDATE contests SET seb_required=?,seb_config_json=?,info_json=? WHERE id=?')
+    .run(required, JSON.stringify(nextCfgObj), nextInfoJson, ct.id);
+
+  if (b.revokeExisting) {
+    db.prepare('UPDATE seb_sessions SET revoked_at=? WHERE contest_id=? AND revoked_at IS NULL').run(ts, ct.id);
+  }
+
+  const updated = getContest(ct.id);
+  const computed = contestSebConfigForReq(c.req, updated);
+  logSebAudit(c.req, c.u, ct.id, 'config_updated', 'info', `SEB policy updated (mandatory, requireBek=${requireBek})`, {
+    method: 'admin',
+    details: { required: true, globalMandatory: GLOBAL_SEB_MANDATORY, requireBek, permittedVersions, proctoring: prevInfo.proctoring || 'BASIC' }
+  });
+
+  return {
+    ok: true,
+    contest: {
+      id: updated.id,
+      title: updated.title,
+      proctoring: String((prevInfo && prevInfo.proctoring) || 'BASIC').toUpperCase(),
+      mode: contestModeLabel(REQUIRE_SEB || !!required, prevInfo),
+      seb: {
+        required: REQUIRE_SEB || !!required,
+        explicitRequired: !!required,
+        globalForced: REQUIRE_SEB,
+        requireBek: nextCfgObj.requireBek,
+        permittedVersions: nextCfgObj.permittedVersions,
+        browserExamKeys: nextCfgObj.browserExamKeys,
+        customConfigKey: nextCfgObj.customConfigKey,
+        settings: nextCfgObj.settings,
+        computedConfigKey: computed.primaryConfigKey,
+        startUrl: computed.primaryStartUrl,
+        updatedAt: ts,
+        updatedBy: c.u.email
+      }
+    }
+  };
+});
+
+R('GET', '/api/admin/seb/audit', c => {
+  requireRole(c, 'admin');
+  const cid = String(c.url.searchParams.get('contest') || '').trim();
+  const logs = cid
+    ? db.prepare('SELECT * FROM seb_audit_logs WHERE contest_id=? ORDER BY id DESC LIMIT 150').all(cid)
+    : db.prepare('SELECT * FROM seb_audit_logs ORDER BY id DESC LIMIT 150').all();
+  const ts = now();
+  const sessions = cid
+    ? db.prepare('SELECT s.*,u.name user_name,u.email user_email FROM seb_sessions s JOIN users u ON u.id=s.user_id WHERE s.contest_id=? AND s.expires_at>? AND s.revoked_at IS NULL ORDER BY s.last_seen_at DESC LIMIT 100').all(cid, ts)
+    : db.prepare('SELECT s.*,u.name user_name,u.email user_email FROM seb_sessions s JOIN users u ON u.id=s.user_id WHERE s.expires_at>? AND s.revoked_at IS NULL ORDER BY s.last_seen_at DESC LIMIT 100').all(ts);
+  return { logs, sessions };
+});
+
 R('GET', '/api/contests', c => ({
   contests: db.prepare('SELECT * FROM contests ORDER BY rowid').all().map(x => {
     const a = sync(getAttempt(c.u.id, x.id), x);
-    const info = parseInfo(x.info_json);
+    const sebState = verifyContestSeb(c.req, c.res, c.u, x, { logFailure: false });
+    const info = sebState.info || parseInfo(x.info_json);
     return {
       id: x.id,
       title: x.title,
@@ -643,33 +1109,70 @@ R('GET', '/api/contests', c => ({
       problems: db.prepare('SELECT COUNT(*) n FROM problems WHERE contest_id=?').get(x.id).n || (x.id === 'dummy' ? 5 : 0),
       status: x.status === 'archived' ? 'archived' : (x.status === 'ended' || (a && a.status === 'done')) ? 'ended' : 'live',
       attempt: a ? a.status : null,
-      info
+      info,
+      seb: {
+        required: sebState.required,
+        verified: sebState.verified,
+        requireBek: sebState.requireBek,
+        permittedVersions: sebState.permittedVersions,
+        mode: sebState.mode,
+        officialDownloadUrl: sebState.officialDownloadUrl
+      }
     };
   })
 }));
 
-R('GET', '/api/contests/:cid', c => detail(c.u, c.p.cid));
+R('GET', '/api/contests/:cid', c => detail(c.u, c.p.cid, c.req, c.res));
+
+R('POST', '/api/contests/:cid/seb-verify', c => {
+  const ct = getContest(c.p.cid);
+  const resState = verifyContestSeb(c.req, c.res, c.u, ct, {
+    action: 'seb_verify',
+    auditOnSuccess: true,
+    logFailure: true,
+    body: c.body
+  });
+  if (resState.required && !resState.verified) {
+    bad(403, resState.reason || 'Safe Exam Browser verification failed.');
+  }
+  return {
+    ok: true,
+    seb: {
+      required: resState.required,
+      verified: resState.verified,
+      method: resState.method,
+      sebVersion: resState.sebVersion,
+      requireBek: resState.requireBek,
+      permittedVersions: resState.permittedVersions,
+      mode: resState.mode,
+      officialDownloadUrl: resState.officialDownloadUrl,
+      expiresAt: resState.expiresAt
+    }
+  };
+});
 
 R('POST', '/api/contests/:cid/enter', c => {
-  checkSeb(c.req);
   const ct = getContest(c.p.cid);
   if (ct.status === 'archived') bad(403, 'This contest is archived');
+  requireContestSeb(c.req, c.res, c.u, ct, 'enter');
   const a = sync(getAttempt(c.u.id, ct.id), ct);
   if (a && a.status === 'done') bad(403, 'You have already finished this contest');
   if (!a) tx(() => {
     const r = db.prepare("INSERT INTO attempts(user_id,contest_id,status,started_at) VALUES(?,?,'live',?)").run(c.u.id, ct.id, now());
     db.prepare('INSERT INTO events(attempt_id,type,note,created_at) VALUES(?,?,?,?)').run(Number(r.lastInsertRowid), 'screenrec', '—', now());
   });
-  return detail(c.u, ct.id);
+  return detail(c.u, ct.id, c.req, c.res);
 });
 
 R('POST', '/api/contests/:cid/finish', c => {
-  const ct = getContest(c.p.cid), a = sync(getAttempt(c.u.id, ct.id), ct);
+  const ct = getContest(c.p.cid);
+  requireContestSeb(c.req, c.res, c.u, ct, 'finish');
+  const a = sync(getAttempt(c.u.id, ct.id), ct);
   if (a && a.status === 'live') {
     db.prepare("UPDATE attempts SET status='done',finished_at=? WHERE id=?").run(now(), a.id);
     db.prepare('INSERT INTO events(attempt_id,type,note,created_at) VALUES(?,?,?,?)').run(a.id, 'finish', '—', now());
   }
-  return detail(c.u, ct.id);
+  return detail(c.u, ct.id, c.req, c.res);
 });
 
 R('POST', '/api/contests/:cid/reset', c => {
@@ -679,11 +1182,13 @@ R('POST', '/api/contests/:cid/reset', c => {
     db.prepare('DELETE FROM submissions WHERE user_id=? AND contest_id=?').run(c.u.id, ct.id);
     db.prepare('DELETE FROM quiz_attempts WHERE user_id=? AND quiz_id=?').run(c.u.id, ct.id);
   });
-  return detail(c.u, ct.id);
+  return detail(c.u, ct.id, c.req, c.res);
 });
 
 R('POST', '/api/contests/:cid/events', c => {
-  const ct = getContest(c.p.cid), a = sync(getAttempt(c.u.id, ct.id), ct), t = String(c.body.type || '');
+  const ct = getContest(c.p.cid);
+  requireContestSeb(c.req, c.res, c.u, ct, 'event');
+  const a = sync(getAttempt(c.u.id, ct.id), ct), t = String(c.body.type || '');
   if (!(t in LABEL) || t === 'finish' || t === 'screenrec') bad(400, 'Unknown event');
   if (a && a.status === 'live' && db.prepare('SELECT COUNT(*) n FROM events WHERE attempt_id=?').get(a.id).n < 400) {
     db.prepare('INSERT INTO events(attempt_id,type,note,created_at) VALUES(?,?,?,?)').run(a.id, t, String(c.body.note || '—').slice(0, 80), now());
@@ -692,7 +1197,8 @@ R('POST', '/api/contests/:cid/events', c => {
 });
 
 R('POST', '/api/contests/:cid/problems/:pid/run', c => exclusive(c.u.id, async () => {
-  checkSeb(c.req);
+  const ct = getContest(c.p.cid);
+  requireContestSeb(c.req, c.res, c.u, ct, 'run');
   const { p, lang, code } = liveCtx(c.u, c.p.cid, c.p.pid, c.body);
   const sm = testsOf(c.p.cid, p.id, 'sample');
   const r = await J.judge({ lang, code, tests: sm, timeLimitMs: p.time_limit_ms, keepOut: true });
@@ -709,16 +1215,17 @@ R('POST', '/api/contests/:cid/problems/:pid/run', c => exclusive(c.u.id, async (
 }));
 
 R('POST', '/api/contests/:cid/problems/:pid/submit', c => exclusive(c.u.id, async () => {
-  checkSeb(c.req);
-  const { c: ct, p, lang, code } = liveCtx(c.u, c.p.cid, c.p.pid, c.body);
-  if (db.prepare('SELECT COUNT(*) n FROM submissions WHERE user_id=? AND contest_id=? AND problem_id=?').get(c.u.id, ct.id, p.id).n >= ct.max_subs) {
-    bad(429, 'Maximum ' + ct.max_subs + ' submissions reached for this problem');
+  const ct = getContest(c.p.cid);
+  requireContestSeb(c.req, c.res, c.u, ct, 'submit');
+  const { c: contestRow, p, lang, code } = liveCtx(c.u, c.p.cid, c.p.pid, c.body);
+  if (db.prepare('SELECT COUNT(*) n FROM submissions WHERE user_id=? AND contest_id=? AND problem_id=?').get(c.u.id, contestRow.id, p.id).n >= contestRow.max_subs) {
+    bad(429, 'Maximum ' + contestRow.max_subs + ' submissions reached for this problem');
   }
-  const sm = testsOf(ct.id, p.id, 'sample'), hd = testsOf(ct.id, p.id, 'hidden');
+  const sm = testsOf(contestRow.id, p.id, 'sample'), hd = testsOf(contestRow.id, p.id, 'hidden');
   const r = await J.judge({ lang, code, tests: [...sm, ...hd], timeLimitMs: p.time_limit_ms, keepOutCount: sm.length });
   if (r.status === 'SYSTEM') return { verdict: 'System Error', message: r.system };
-  const rec = (v, pass, tot, ms) => db.prepare('INSERT INTO submissions(user_id,contest_id,problem_id,language,code,verdict,passed,total,time_ms,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(c.u.id, ct.id, p.id, lang, code, v, pass, tot, ms, now());
-  const a = getAttempt(c.u.id, ct.id), out = extra => Object.assign({ my: myStats(c.u.id, ct.id)[p.id], score: scoreOf(a, ct.id), rank: rankOf(a, ct.id) }, extra);
+  const rec = (v, pass, tot, ms) => db.prepare('INSERT INTO submissions(user_id,contest_id,problem_id,language,code,verdict,passed,total,time_ms,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(c.u.id, contestRow.id, p.id, lang, code, v, pass, tot, ms, now());
+  const a = getAttempt(c.u.id, contestRow.id), out = extra => Object.assign({ my: myStats(c.u.id, contestRow.id)[p.id], score: scoreOf(a, contestRow.id), rank: rankOf(a, contestRow.id) }, extra);
   if (r.status === 'CE') {
     rec('Compilation Error', 0, sm.length + hd.length, 0);
     return out({ verdict: 'Compilation Error', compileError: r.compileError });
@@ -727,7 +1234,7 @@ R('POST', '/api/contests/:cid/problems/:pid/submit', c => exclusive(c.u.id, asyn
   const maxMs = Math.max(0, ...r.tests.map(t => t.ms));
   const bt = r.tests.find(t => t.v !== 'AC' && t.v !== 'WA');
   rec(v, pass, ok.length, maxMs);
-  if (v === 'Accepted') lms.recordAcceptedProblem(c.u.id, ct.id, p.id, p.title);
+  if (v === 'Accepted') lms.recordAcceptedProblem(c.u.id, contestRow.id, p.id, p.title);
   return out({
     verdict: v,
     passed: pass,
@@ -741,6 +1248,8 @@ R('POST', '/api/contests/:cid/problems/:pid/submit', c => exclusive(c.u.id, asyn
 }));
 
 R('POST', '/api/contests/:cid/problems/:pid/custom', c => exclusive(c.u.id, async () => {
+  const ct = getContest(c.p.cid);
+  requireContestSeb(c.req, c.res, c.u, ct, 'custom');
   const { lang, code } = liveCtx(c.u, c.p.cid, c.p.pid, c.body), input = String(c.body.input || '');
   if (input.length > 10000) bad(400, 'Custom input too long (max 10,000 characters)');
   const r = await J.judge({ lang, code, tests: [{ input: input.endsWith('\n') ? input : input + '\n', expected: '' }], timeLimitMs: 2000, keepOut: true });
@@ -803,13 +1312,21 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (req.method === 'GET' && url.pathname === '/api/seb-config') {
       const cid = (url.searchParams.get('contest') || '').replace(/[^a-zA-Z0-9_-]/g, '');
-      const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
-      const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:' + PORT).split(',')[0].trim();
-      const startUrl = cid ? `${proto}://${host}/#contest/${cid}` : `${proto}://${host}/#contests`;
-      const xml = sebPlist(startUrl);
+      const qid = (url.searchParams.get('quiz') || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      let ct = null;
+      if (cid) {
+        ct = db.prepare('SELECT * FROM contests WHERE id=?').get(cid);
+        if (!ct) return send(res, 404, { error: 'Contest not found' }, req);
+      } else if (qid) {
+        const qz = db.prepare('SELECT id FROM quizzes WHERE id=?').get(qid);
+        if (!qz) return send(res, 404, { error: 'Quiz not found' }, req);
+        ct = resolveQuizSebContest(qid);
+      }
+      const { cfg, primaryStartUrl } = contestSebConfigForReq(req, ct);
+      const xml = seb.sebPlistXml(primaryStartUrl, cfg.settings);
       res.writeHead(200, Object.assign({
         'Content-Type': 'application/seb',
-        'Content-Disposition': `attachment; filename="bmsce-lms-${cid || 'exam'}.seb"`,
+        'Content-Disposition': `attachment; filename="bmsce-lms-${cid || qid || 'exam'}.seb"`,
         'Cache-Control': 'no-store'
       }, secHeaders(req)));
       return res.end(xml);

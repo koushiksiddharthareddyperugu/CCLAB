@@ -60,6 +60,7 @@ async function req(base, method, urlPath, body, opts = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (opts.token) headers.Authorization = 'Bearer ' + opts.token;
   if (opts.cookie) headers.Cookie = opts.cookie;
+  if (opts.headers) Object.assign(headers, opts.headers);
   const r = await fetch(base + urlPath, {
     method,
     headers,
@@ -192,8 +193,20 @@ async function req(base, method, urlPath, body, opts = {}) {
     T('RBAC: faculty graded Student A submission', gradeRes.status === 200);
     T('RBAC: faculty blocked from admin users list (403)', (await req(BASE1, 'GET', '/api/admin/users', undefined, { token: tokFac })).status === 403);
 
-    // 10. Quizzes: start (no answer leak), save to DB, server-side grade
-    const qStart = await req(BASE1, 'POST', '/api/quizzes/cie2-perm-q1/start', { attemptKey: 'standalone' }, { cookie: cookieA });
+    // 10. Quizzes: blocked without SEB, allowed with verified SEB (no answer leak, saved to DB, server-side graded)
+    const seb = require('./seb');
+    const qCk = seb.computeConfigKey(`${BASE1}/#quiz/cie2-perm-q1`, {});
+    const sebQHeaders = (p) => ({
+      cookie: cookieA,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 SEB/3.10.3',
+        'X-SafeExamBrowser-ConfigKeyHash': seb.sha256Hex(BASE1 + p + qCk)
+      }
+    });
+    const qBlocked = await req(BASE1, 'POST', '/api/quizzes/cie2-perm-q1/start', { attemptKey: 'standalone' }, { cookie: cookieA });
+    T('Quiz start blocked without SEB (403)', qBlocked.status === 403);
+
+    const qStart = await req(BASE1, 'POST', '/api/quizzes/cie2-perm-q1/start', { attemptKey: 'standalone' }, sebQHeaders('/api/quizzes/cie2-perm-q1/start'));
     T('Quiz start returns questions without answer_index',
       qStart.status === 200 &&
       qStart.data.questions.length === 10 &&
@@ -205,13 +218,13 @@ async function req(base, method, urlPath, body, opts = {}) {
       attemptKey: qStart.data.attempt.attemptKey,
       answers: perfectAnswers,
       currentIdx: 9
-    }, { cookie: cookieA });
+    }, sebQHeaders('/api/quizzes/cie2-perm-q1/save'));
     T('Quiz in-progress answers saved to DB', qSave.status === 200 && qSave.data.ok === true);
 
     const qSub = await req(BASE1, 'POST', '/api/quizzes/cie2-perm-q1/submit', {
       attemptKey: qStart.data.attempt.attemptKey,
       answers: perfectAnswers
-    }, { cookie: cookieA });
+    }, sebQHeaders('/api/quizzes/cie2-perm-q1/submit'));
     T('Quiz graded server-side 10/10 (100%) + XP awarded',
       qSub.status === 200 && qSub.data.score === 10 && qSub.data.scorePct === 100 && qSub.data.xpAwarded === 20);
 

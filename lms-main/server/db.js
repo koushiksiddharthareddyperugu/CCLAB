@@ -41,7 +41,7 @@ db.exec(`PRAGMA journal_mode=WAL;PRAGMA busy_timeout=5000;PRAGMA foreign_keys=ON
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT);
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password_hash TEXT,role TEXT NOT NULL DEFAULT 'student' CHECK(role IN ('student','faculty','admin')),profile_picture TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,google_id TEXT,email_verified INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS oauth_states(state TEXT PRIMARY KEY,nonce TEXT NOT NULL,code_verifier TEXT NOT NULL,expires_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS contests(id TEXT PRIMARY KEY,title TEXT,duration_ms INTEGER,max_subs INTEGER,participants INTEGER,status TEXT DEFAULT 'live',info_json TEXT);
+CREATE TABLE IF NOT EXISTS contests(id TEXT PRIMARY KEY,title TEXT,duration_ms INTEGER,max_subs INTEGER,participants INTEGER,status TEXT DEFAULT 'live',info_json TEXT,seb_required INTEGER NOT NULL DEFAULT 1,seb_config_json TEXT);
 CREATE TABLE IF NOT EXISTS problems(contest_id TEXT,id TEXT,ord INTEGER,title TEXT,level TEXT,points INTEGER,description TEXT,input_fmt TEXT,output_fmt TEXT,constraints TEXT,time_limit_ms INTEGER,memory_mb INTEGER DEFAULT 256,meta_json TEXT,PRIMARY KEY(contest_id,id));
 CREATE TABLE IF NOT EXISTS tests(id INTEGER PRIMARY KEY,contest_id TEXT,problem_id TEXT,kind TEXT,idx INTEGER,input TEXT,expected TEXT,explanation TEXT);
 CREATE INDEX IF NOT EXISTS ix_tests ON tests(contest_id,problem_id,kind,idx);
@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,attempt_id INTEGER NOT 
 // Safe migrations if an older lms.db existed
 const addCol = (tbl, col, def) => { try { db.exec(`ALTER TABLE ${tbl} ADD COLUMN ${col} ${def}`); } catch (e) {} };
 addCol('contests', 'info_json', 'TEXT');
+addCol('contests', 'seb_required', 'INTEGER NOT NULL DEFAULT 1');
+addCol('contests', 'seb_config_json', 'TEXT');
+// Enforce mandatory SEB on all existing contests without altering IDs, titles, schedules, or attempts
+try { db.exec('UPDATE contests SET seb_required=1 WHERE seb_required IS NULL OR seb_required<>1'); } catch (e) {}
 addCol('problems', 'memory_mb', 'INTEGER DEFAULT 256');
 addCol('problems', 'meta_json', 'TEXT');
 addCol('tests', 'explanation', 'TEXT');
@@ -96,6 +100,10 @@ CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,user_id INTEGER 
 CREATE INDEX IF NOT EXISTS ix_notifications_user ON notifications(user_id,read_at,created_at);
 CREATE TABLE IF NOT EXISTS password_resets(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,used_at INTEGER,ip TEXT);
 CREATE INDEX IF NOT EXISTS ix_password_resets_user ON password_resets(user_id);
+CREATE TABLE IF NOT EXISTS seb_sessions(id TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,contest_id TEXT NOT NULL,method TEXT NOT NULL,seb_version TEXT,config_key_hash TEXT,request_hash TEXT,ip TEXT,user_agent TEXT,verified_at INTEGER NOT NULL,last_seen_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,revoked_at INTEGER);
+CREATE INDEX IF NOT EXISTS ix_seb_sessions_lookup ON seb_sessions(user_id,contest_id,expires_at);
+CREATE TABLE IF NOT EXISTS seb_audit_logs(id INTEGER PRIMARY KEY,user_id INTEGER,user_email TEXT,contest_id TEXT,action TEXT NOT NULL,status TEXT NOT NULL,reason TEXT,method TEXT,seb_version TEXT,ip TEXT,user_agent TEXT,details_json TEXT,created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_seb_audit_contest_time ON seb_audit_logs(contest_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_attempts_contest ON attempts(contest_id,user_id);
 CREATE INDEX IF NOT EXISTS ix_submissions_user_time ON submissions(user_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_events_attempt ON events(attempt_id,type);
@@ -211,7 +219,7 @@ async function seed() {
     backupDatabase('seed-v' + SEED_VERSION);
     tx(() => {
       db.exec('DELETE FROM tests;DELETE FROM problems;');
-      const ic = db.prepare('INSERT OR REPLACE INTO contests(id,title,duration_ms,max_subs,participants,status,info_json) VALUES(?,?,?,?,?,?,?)');
+      const ic = db.prepare('INSERT INTO contests(id,title,duration_ms,max_subs,participants,status,info_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,duration_ms=excluded.duration_ms,max_subs=excluded.max_subs,participants=excluded.participants,status=excluded.status,info_json=excluded.info_json');
       const ip = db.prepare('INSERT INTO problems(contest_id,id,ord,title,level,points,description,input_fmt,output_fmt,constraints,time_limit_ms,memory_mb,meta_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
       const it = db.prepare('INSERT INTO tests(contest_id,problem_id,kind,idx,input,expected,explanation) VALUES(?,?,?,?,?,?,?)');
 
