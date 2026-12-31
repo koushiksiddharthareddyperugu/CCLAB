@@ -300,6 +300,22 @@ async function seed() {
     });
   }
 
+  // Safely sync SEE January 2027 contest titles in existing DBs without deleting/recreating records
+  for (const [cid, newTitle] of [
+    ['see3-ak-jan2027', 'SEE A to K Section January 2027'],
+    ['see3-lv-jan2027', 'SEE L to V Section January 2027']
+  ]) {
+    const row = db.prepare('SELECT id,title,info_json FROM contests WHERE id=?').get(cid);
+    if (row) {
+      let infoObj = {};
+      try { infoObj = JSON.parse(row.info_json || '{}'); } catch (e) {}
+      if (row.title !== newTitle || infoObj.description !== newTitle) {
+        infoObj.description = newTitle;
+        db.prepare('UPDATE contests SET title=?,info_json=? WHERE id=?').run(newTitle, JSON.stringify(infoObj), cid);
+      }
+    }
+  }
+
   const tNow = Date.now();
   const stuPw = process.env.DEMO_STUDENT_PASSWORD || 'Student@123';
   const facPw = process.env.FACULTY_PASSWORD || 'Faculty@123';
@@ -537,8 +553,8 @@ function seedLmsCatalog(tNow) {
       { id: 'practice-03', title: 'Practice Quiz - 03', subject: 'Environmental Studies • Energy Resources', kind: 'Practice', desc: '', courseId: esCourse && esCourse.id, contestId: null, qs: QS20, dispQ: 20, mins: null, closed: null, xp: 20, pass: 70, ord: 7 },
       { id: 'prs-pre-aptitude', title: 'PRS Pre-Aptitude-CSE-I-P-2028BATCH — personal form', subject: 'Placement Readiness System -2024-2028 BATCH', kind: 'Graded', desc: '', courseId: prsCourse && prsCourse.id, contestId: null, qs: QS20, dispQ: 70, mins: 90, closed: null, xp: 20, pass: 60, ord: 8 },
       { id: 'cie2-perm-q1', title: 'CCO CSE CIE 2 DEC 2026-BATCH Permission Quiz 1', subject: 'Competitive Coding', kind: 'Graded', desc: 'CCO CSE CIE 2 DEC 2026-BATCH Permission Quiz 1', courseId: ccCourse && ccCourse.id, contestId: null, qs: QS, dispQ: 10, mins: 20, closed: null, xp: 20, pass: 50, ord: 9 },
-      { id: 'see3-ak-jan2027', title: 'CCO CSE SEE 3 JAN 2027-BATCH-A-K Quiz 1', subject: 'Competitive Coding • Technical Aptitude', kind: 'Graded', desc: 'CCO CSE SEE 3 JAN 2027-BATCH-A-K Quiz 1', courseId: ccCourse && ccCourse.id, contestId: 'see3-ak-jan2027', qs: JAN2027_QS, dispQ: 20, mins: 30, closed: null, xp: 20, pass: 50, ord: 10 },
-      { id: 'see3-lv-jan2027', title: 'CCO CSE SEE 3 JAN 2027-BATCH-L-V Quiz 1', subject: 'Competitive Coding • Technical Aptitude', kind: 'Graded', desc: 'CCO CSE SEE 3 JAN 2027-BATCH-L-V Quiz 1', courseId: ccCourse && ccCourse.id, contestId: 'see3-lv-jan2027', qs: JAN2027_QS, dispQ: 20, mins: 30, closed: null, xp: 20, pass: 50, ord: 11 },
+      { id: 'see3-ak-jan2027', title: 'CCO CSE SEE JAN 2027-BATCH-A-K Quiz 1', subject: 'Competitive Coding • Technical Aptitude', kind: 'Graded', desc: 'CCO CSE SEE JAN 2027-BATCH-A-K Quiz 1', courseId: ccCourse && ccCourse.id, contestId: 'see3-ak-jan2027', qs: JAN2027_QS, dispQ: 20, mins: 30, closed: null, xp: 20, pass: 50, ord: 10 },
+      { id: 'see3-lv-jan2027', title: 'CCO CSE SEE JAN 2027-BATCH-L-V Quiz 1', subject: 'Competitive Coding • Technical Aptitude', kind: 'Graded', desc: 'CCO CSE SEE JAN 2027-BATCH-L-V Quiz 1', courseId: ccCourse && ccCourse.id, contestId: 'see3-lv-jan2027', qs: JAN2027_QS, dispQ: 20, mins: 30, closed: null, xp: 20, pass: 50, ord: 11 },
       { id: 'cie3-lv-jan2027', title: 'CCO CSE CIE 3 JAN 2027-BATCH-L-V Quiz 1', subject: 'Competitive Coding • Technical Aptitude', kind: 'Graded', desc: 'CCO CSE CIE 3 JAN 2027-BATCH-L-V Quiz 1', courseId: ccCourse && ccCourse.id, contestId: 'cie3-lv-jan2027', qs: JAN2027_QS, dispQ: 20, mins: 30, closed: null, xp: 20, pass: 50, ord: 12 },
       { id: 'cie3-ak', title: 'CCO CSE CIE 3 DEC 2026-BATCH-A-K Quiz 1', subject: 'Competitive Coding', kind: 'Graded', desc: 'CCO CSE CIE 3 DEC 2026-BATCH-A-K Quiz 1', courseId: ccCourse && ccCourse.id, contestId: 'cie3-ak', qs: QS, dispQ: 10, mins: 20, closed: null, xp: 20, pass: 50, ord: 13 },
       { id: 'cie3-lv', title: 'CCO CSE CIE 3 DEC 2026-BATCH-L-V Quiz 1', subject: 'Competitive Coding', kind: 'Graded', desc: 'CCO CSE CIE 3 DEC 2026-BATCH-L-V Quiz 1', courseId: ccCourse && ccCourse.id, contestId: 'cie3-lv', qs: QS, dispQ: 10, mins: 20, closed: null, xp: 20, pass: 50, ord: 14 },
