@@ -23,7 +23,7 @@ window.api=async(method,url,body)=>{
     }
     return{ok:r.ok,status:r.status,data:d||{}};
   }catch(e){
-    return{ok:false,status:0,data:{error:'Cannot reach the server. Start it (see README) and open http://localhost:3000'}};
+    return{ok:false,status:0,data:{error:'Cannot reach the server. Please check your connection and try again.'}};
   }
 };
 

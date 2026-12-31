@@ -6,9 +6,36 @@ try { ({ DatabaseSync } = require('node:sqlite')); } catch (e) {
   console.error('\n  This server needs Node.js 22.13 or newer (it uses the built-in SQLite).\n  You have ' + process.version + '. Download the LTS from https://nodejs.org\n');
   process.exit(1);
 }
-const DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-fs.mkdirSync(DIR, { recursive: true });
-const db = new DatabaseSync(process.env.LMS_DB || path.join(DIR, 'lms.db'));
+let DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+try {
+  fs.mkdirSync(DIR, { recursive: true });
+} catch (e) {
+  console.warn('[db] Could not initialize DATA_DIR', DIR, e.message, '— falling back to local server/data');
+  DIR = path.join(__dirname, 'data');
+  fs.mkdirSync(DIR, { recursive: true });
+}
+const DB_FILE = process.env.LMS_DB || path.join(DIR, 'lms.db');
+const db = new DatabaseSync(DB_FILE);
+
+function backupDatabase(reason) {
+  if (!DB_FILE || DB_FILE === ':memory:' || DB_FILE.startsWith('file:')) return;
+  try {
+    if (!fs.existsSync(DB_FILE) || fs.statSync(DB_FILE).size === 0) return;
+    try { db.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch (e) {}
+    const bdir = path.join(DIR, 'backups');
+    fs.mkdirSync(bdir, { recursive: true, mode: 0o700 });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const dst = path.join(bdir, `lms-${reason}-${stamp}.db`);
+    fs.copyFileSync(DB_FILE, dst);
+    const all = fs.readdirSync(bdir).filter(f => f.startsWith('lms-') && f.endsWith('.db')).sort();
+    while (all.length > 5) {
+      const old = all.shift();
+      try { fs.unlinkSync(path.join(bdir, old)); } catch (e) {}
+    }
+  } catch (e) {
+    console.warn('[db] Pre-migration backup skipped:', e.message);
+  }
+}
 
 db.exec(`PRAGMA journal_mode=WAL;PRAGMA busy_timeout=5000;PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT);
@@ -68,7 +95,12 @@ CREATE TABLE IF NOT EXISTS user_achievements(user_id INTEGER NOT NULL REFERENCES
 CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,type TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL DEFAULT '',link TEXT,read_at INTEGER,created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_notifications_user ON notifications(user_id,read_at,created_at);
 CREATE TABLE IF NOT EXISTS password_resets(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,used_at INTEGER,ip TEXT);
-CREATE INDEX IF NOT EXISTS ix_password_resets_user ON password_resets(user_id);`);
+CREATE INDEX IF NOT EXISTS ix_password_resets_user ON password_resets(user_id);
+CREATE INDEX IF NOT EXISTS ix_attempts_contest ON attempts(contest_id,user_id);
+CREATE INDEX IF NOT EXISTS ix_submissions_user_time ON submissions(user_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_events_attempt ON events(attempt_id,type);
+CREATE INDEX IF NOT EXISTS ix_xp_user ON xp_events(user_id);
+CREATE INDEX IF NOT EXISTS ix_quiz_attempts_q_u ON quiz_attempts(quiz_id,user_id);`);
 
 addCol('enrollments', 'progress_pct', 'INTEGER');
 addCol('enrollments', 'status_note', 'TEXT');
@@ -176,6 +208,7 @@ async function seed() {
   }
 
   if (cur !== SEED_VERSION) {
+    backupDatabase('seed-v' + SEED_VERSION);
     tx(() => {
       db.exec('DELETE FROM tests;DELETE FROM problems;');
       const ic = db.prepare('INSERT OR REPLACE INTO contests(id,title,duration_ms,max_subs,participants,status,info_json) VALUES(?,?,?,?,?,?,?)');
@@ -268,11 +301,14 @@ async function seed() {
   }
 
   const tNow = Date.now();
+  const stuPw = process.env.DEMO_STUDENT_PASSWORD || 'Student@123';
+  const facPw = process.env.FACULTY_PASSWORD || 'Faculty@123';
+  const admPw = process.env.ADMIN_PASSWORD || 'Admin@123';
   const demoUsers = [
-    ['Muddam Rishitha', 'rishitha@bmsce.ac.in', 'Student@123', 'student'],
-    ['Student Demo', 'student@bmsce.ac.in', 'Student@123', 'student'],
-    ['Prof. Shravya A R', 'faculty@bmsce.ac.in', 'Faculty@123', 'faculty'],
-    ['Admin BMSCE', 'admin@bmsce.ac.in', 'Admin@123', 'admin']
+    ['Muddam Rishitha', 'rishitha@bmsce.ac.in', stuPw, 'student'],
+    ['Student Demo', 'student@bmsce.ac.in', stuPw, 'student'],
+    ['Prof. Shravya A R', 'faculty@bmsce.ac.in', facPw, 'faculty'],
+    ['Admin BMSCE', 'admin@bmsce.ac.in', admPw, 'admin']
   ];
   for (const [uname, uemail, upw, urole] of demoUsers) {
     const existing = db.prepare('SELECT id,password_hash,role FROM users WHERE email=?').get(uemail);

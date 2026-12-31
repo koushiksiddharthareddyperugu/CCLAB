@@ -1,0 +1,10 @@
+.git
+.gitignore
+lms-main.zip
+lms-main/.git
+lms-main/node_modules
+lms-main/.env
+lms-main/.env.local
+lms-main/server/.env
+lms-main/server/data
+*.log

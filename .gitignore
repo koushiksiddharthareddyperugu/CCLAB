@@ -1,0 +1,6 @@
+.env
+.env.local
+lms-main/.env
+lms-main/.env.local
+lms-main/server/.env
+*.log

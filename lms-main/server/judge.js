@@ -4,6 +4,7 @@
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const WIN = process.platform === 'win32';
+const DROP_UID = (!WIN && process.env.JUDGE_DROP === '1' && typeof process.getuid === 'function' && process.getuid() === 0) ? 65534 : null;
 const LIM = { outBytes: 64 * 1024, errBytes: 4 * 1024, compileMs: 25000, codeBytes: 64 * 1024, totalMs: 40000 };
 const SAFE_ENV = {
   PATH: process.env.PATH || '',
@@ -77,7 +78,7 @@ const MISSING = {
   POSTGRESQL: 'PostgreSQL sandbox execution is not enabled on this server'
 };
 
-function runProc(cmd, args, { cwd, input = '', timeoutMs }) {
+function runProc(cmd, args, { cwd, input = '', timeoutMs, dropPriv = false }) {
   return new Promise(res => {
     const out = [], err = [];
     let oL = 0, eL = 0, timedOut = false, over = false, done = false, p;
@@ -99,8 +100,10 @@ function runProc(cmd, args, { cwd, input = '', timeoutMs }) {
       setTimeout(() => finish({ code: null, signal: 'SIGKILL' }), 1500);
     };
     const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
+    const spawnOpts = { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: SAFE_ENV, shell: false };
+    if (dropPriv && DROP_UID !== null) { spawnOpts.uid = DROP_UID; spawnOpts.gid = DROP_UID; }
     try {
-      p = spawn(cmd, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: SAFE_ENV, shell: false });
+      p = spawn(cmd, args, spawnOpts);
     } catch (e) {
       return finish({ error: e.message });
     }
@@ -196,11 +199,17 @@ async function judge({ lang, code, tests, timeLimitMs = 2000, keepOut = false, k
       else { runCmd = '/bin/sh'; runArgs = ['-c', 'ulimit -v 786432 2>/dev/null; exec "$0"', ex]; }
     }
     fs.writeFileSync(path.join(dir, file), code, 'utf8');
+    if (DROP_UID !== null) {
+      try { fs.chmodSync(dir, 0o755); fs.chmodSync(path.join(dir, file), 0o644); } catch (e) {}
+    }
     if (compile) {
       const c = await runProc(compile[0], compile[1], { cwd: dir, timeoutMs: LIM.compileMs });
       if (c.error === 'not-installed') return { status: 'SYSTEM', system: MISSING[lang] };
       if (c.timedOut) return { status: 'CE', compileError: 'Compilation timed out.' };
       if (c.code !== 0) return { status: 'CE', compileError: clean(c.stderr || c.stdout || c.error || 'Compilation failed', dir + path.sep) || 'Compilation failed' };
+      if (DROP_UID !== null) {
+        try { for (const fn of fs.readdirSync(dir)) fs.chmodSync(path.join(dir, fn), 0o755); } catch (e) {}
+      }
     }
     const res = [];
     const t0 = Date.now();
@@ -211,7 +220,7 @@ async function judge({ lang, code, tests, timeLimitMs = 2000, keepOut = false, k
         res.push({ v: 'TLE', ms: 0, msg: 'Judge time budget exceeded' });
         continue;
       }
-      const r = await runProc(runCmd, runArgs, { cwd: dir, input: t.input, timeoutMs: tl });
+      const r = await runProc(runCmd, runArgs, { cwd: dir, input: t.input, timeoutMs: tl, dropPriv: true });
       if (r.error === 'not-installed') return { status: 'SYSTEM', system: MISSING[lang] };
       if (r.timedOut) { tles++; res.push({ v: 'TLE', ms: r.ms, msg: 'Time limit exceeded' }); }
       else if (r.over) res.push({ v: 'OLE', ms: r.ms, msg: 'Output limit exceeded' });

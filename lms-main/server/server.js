@@ -48,13 +48,33 @@ function sebPlist(startUrl) {
 </plist>`;
 }
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+function secHeaders(req) {
+  const h = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Content-Security-Policy': CSP
+  };
+  if (req && isHttps(req)) h['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  return h;
+}
+function reqOrigin(req) {
+  const envUrl = String(process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+  if (envUrl) return envUrl;
+  const host = String((TRUST_PROXY && req.headers['x-forwarded-host']) || req.headers.host || '').split(',')[0].trim();
+  if (host && /^[a-zA-Z0-9.:-]+$/.test(host)) return `${isHttps(req) ? 'https' : 'http'}://${host}`;
+  return `http://localhost:${PORT}`;
+}
 
 class HttpErr extends Error { constructor(c, m) { super(m); this.c = c; } }
 const bad = (c, m) => { throw new HttpErr(c, m); };
-const send = (res, code, obj) => {
+const send = (res, code, obj, req) => {
   if (res.headersSent || res.writableEnded) return;
   const b = JSON.stringify(obj);
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(code, Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, secHeaders(req)));
   res.end(b);
 };
 
@@ -131,8 +151,22 @@ const requireRole = (c, ...roles) => {
 };
 
 const fails = new Map();
+function pruneMap(map, windowMs, isArr = false) {
+  if (map.size < 2000) return;
+  const t = now();
+  for (const [k, v] of map.entries()) {
+    if (isArr) {
+      const kept = v.filter(x => t - x < windowMs);
+      if (!kept.length) map.delete(k);
+      else map.set(k, kept);
+    } else if (t - v.t >= windowMs) {
+      map.delete(k);
+    }
+  }
+  while (map.size > 10000) map.delete(map.keys().next().value);
+}
 function throttle(key) { const f = fails.get(key); if (f && f.n >= 8 && now() - f.t < 10 * 60e3) bad(429, 'Too many failed attempts. Try again in a few minutes.'); }
-const failed = key => { const f = fails.get(key); fails.set(key, { n: (f && now() - f.t < 10 * 60e3 ? f.n : 0) + 1, t: now() }); };
+const failed = key => { pruneMap(fails, 10 * 60e3); const f = fails.get(key); fails.set(key, { n: (f && now() - f.t < 10 * 60e3 ? f.n : 0) + 1, t: now() }); };
 
 /* ---- contest helpers ---- */
 const parseInfo = raw => { try { return JSON.parse(raw || '{}'); } catch (e) { return {}; } };
@@ -148,11 +182,17 @@ function sync(a, c) {
 const scoreOf = (a, cid) => a.score_override != null ? a.score_override : 100 * db.prepare("SELECT COUNT(DISTINCT problem_id) n FROM submissions WHERE user_id=? AND contest_id=? AND verdict='Accepted'").get(a.user_id, cid).n;
 const rankOf = (a, cid) => {
   const mine = scoreOf(a, cid);
-  let r = 1;
-  for (const o of db.prepare('SELECT * FROM attempts WHERE contest_id=? AND user_id<>?').all(cid, a.user_id)) {
-    if (scoreOf(o, cid) > mine) r++;
-  }
-  return r;
+  const row = db.prepare(`
+    SELECT COUNT(*) n FROM (
+      SELECT CASE
+        WHEN a.score_override IS NOT NULL THEN a.score_override
+        ELSE 100 * (SELECT COUNT(DISTINCT s.problem_id) FROM submissions s WHERE s.user_id=a.user_id AND s.contest_id=a.contest_id AND s.verdict='Accepted')
+      END AS sc
+      FROM attempts a
+      WHERE a.contest_id=? AND a.user_id<>?
+    ) WHERE sc > ?
+  `).get(cid, a.user_id, mine);
+  return 1 + (row ? row.n : 0);
 };
 function integrity(a) {
   const c = { tab: 0, blur: 0, paste: 0, fs: 0 };
@@ -265,7 +305,14 @@ const R = (m, p, h, auth = true) => {
   routes.push({ m, re, keys, h, auth });
 };
 
-R('GET', '/api/health', c => ({ ok: true, languages: J.detect(), node: process.version, sebRequired: REQUIRE_SEB, isSeb: isSebReq(c.req) }), false);
+R('GET', '/api/health', c => {
+  try {
+    db.prepare('SELECT 1 AS ok').get();
+  } catch (e) {
+    bad(503, 'Database unavailable');
+  }
+  return { ok: true, db: true, languages: HEALTH, node: process.version, sebRequired: REQUIRE_SEB, isSeb: isSebReq(c.req) };
+}, false);
 
 function createSession(user, req, res) {
   const t = crypto.randomBytes(32).toString('hex');
@@ -279,7 +326,10 @@ function createSession(user, req, res) {
   return { token: t, user: formatUser(user) };
 }
 
+const regHits = new Map();
 R('POST', '/api/auth/register', async c => {
+  const ip = String(clientIp(c.req) || '');
+  if (hitLimit(regHits, 'reg|' + ip, 50, 15 * 60e3)) bad(429, 'Too many accounts created from this IP. Try again later.');
   const b = c.body;
   const name = String(b.name || '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 80);
   const email = String(b.email || '').trim().toLowerCase();
@@ -302,6 +352,9 @@ R('POST', '/api/auth/register', async c => {
   }
   provisionNewUser(uid, false);
   const user = db.prepare('SELECT id,name,email,role,profile_picture,created_at,updated_at FROM users WHERE id=?').get(uid);
+  try {
+    mailer.sendWelcomeEmail({ name: user.name, email: user.email, loginUrl: `${reqOrigin(c.req)}/#login` });
+  } catch (e) {}
   return createSession(user, c.req, c.res);
 }, false);
 
@@ -371,9 +424,9 @@ R('POST', '/api/auth/password', async c => {
 
 /* ---- Password recovery (single-use, hashed, expiring reset tokens) ---- */
 const RESET_TTL_MIN = 30;
-const APP_ORIGIN = String(process.env.APP_ORIGIN || `http://localhost:${PORT}`).replace(/\/+$/, '');
 const forgotHits = new Map();
 function hitLimit(map, key, max, windowMs) {
+  pruneMap(map, windowMs, true);
   const t = now(), h = (map.get(key) || []).filter(x => t - x < windowMs);
   h.push(t); map.set(key, h);
   return h.length > max;
@@ -401,7 +454,7 @@ R('POST', '/api/auth/forgot', c => {
         .run(hashToken(t), u.id, ts, ts + RESET_TTL_MIN * 60e3, ip.slice(0, 64));
     });
     try {
-      mailer.sendPasswordReset({ name: u.name, email: u.email, link: `${APP_ORIGIN}/#reset?token=${t}`, expiresMinutes: RESET_TTL_MIN });
+      mailer.sendPasswordReset({ name: u.name, email: u.email, link: `${reqOrigin(c.req)}/#reset?token=${t}`, expiresMinutes: RESET_TTL_MIN });
     } catch (e) {
       console.error('Password reset email could not be queued:', e.code || e.message);
     }
@@ -728,11 +781,21 @@ R('GET', '/api/submissions/:id', c => db.prepare('SELECT id,language,code,verdic
 /* ---- http ---- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 function serveStatic(req, res) {
-  let p; try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch (e) { res.writeHead(400); return res.end(); }
+  let p; try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch (e) { res.writeHead(400, secHeaders(req)); return res.end(); }
   if (p === '/') p = '/index.html';
   const f = path.normalize(path.join(ROOT, p)), rel = path.relative(ROOT, f);
-  if (rel.startsWith('..') || path.isAbsolute(rel) || rel.split(path.sep)[0] === 'server' || !MIME[path.extname(f)]) { res.writeHead(404); return res.end('Not found'); }
-  fs.readFile(f, (e, d) => { if (e) { res.writeHead(404); return res.end('Not found'); } res.writeHead(200, { 'Content-Type': MIME[path.extname(f)], 'Cache-Control': 'no-cache' }); res.end(d); });
+  const segs = rel.split(path.sep);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || segs[0] === 'server' || segs.some(s => s.startsWith('.')) || !MIME[path.extname(f)]) {
+    res.writeHead(404, secHeaders(req));
+    return res.end('Not found');
+  }
+  fs.readFile(f, (e, d) => {
+    if (e) { res.writeHead(404, secHeaders(req)); return res.end('Not found'); }
+    const ext = path.extname(f);
+    const cache = /\.(woff2?|png|svg|ico)$/.test(ext) ? 'public, max-age=3600' : 'no-cache';
+    res.writeHead(200, Object.assign({ 'Content-Type': MIME[ext], 'Content-Length': d.length, 'Cache-Control': cache }, secHeaders(req)));
+    res.end(req.method === 'HEAD' ? undefined : d);
+  });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -744,29 +807,29 @@ const server = http.createServer(async (req, res) => {
       const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:' + PORT).split(',')[0].trim();
       const startUrl = cid ? `${proto}://${host}/#contest/${cid}` : `${proto}://${host}/#contests`;
       const xml = sebPlist(startUrl);
-      res.writeHead(200, {
+      res.writeHead(200, Object.assign({
         'Content-Type': 'application/seb',
         'Content-Disposition': `attachment; filename="bmsce-lms-${cid || 'exam'}.seb"`,
         'Cache-Control': 'no-store'
-      });
+      }, secHeaders(req)));
       return res.end(xml);
     }
     if (!url.pathname.startsWith('/api/')) {
-      if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, secHeaders(req)); return res.end(); }
       return serveStatic(req, res);
     }
     const rt = routes.find(r => r.m === req.method && r.re.test(url.pathname));
-    if (!rt) { const any = routes.some(r => r.re.test(url.pathname)); return send(res, any ? 405 : 404, { error: any ? 'Method not allowed' : 'Not found' }); }
+    if (!rt) { const any = routes.some(r => r.re.test(url.pathname)); return send(res, any ? 405 : 404, { error: any ? 'Method not allowed' : 'Not found' }, req); }
     const m = rt.re.exec(url.pathname), p = {};
     rt.keys.forEach((k, i) => p[k] = decodeURIComponent(m[i + 1]));
     let u = null;
-    if (rt.auth) { u = userFrom(req); if (!u) return send(res, 401, { error: 'Please sign in' }); }
+    if (rt.auth) { u = userFrom(req); if (!u) return send(res, 401, { error: 'Please sign in' }, req); }
     const body = (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') ? await readBody(req) : {};
     const out = await rt.h({ req, res, u, p, body, url });
-    send(res, 200, out);
+    send(res, 200, out, req);
   } catch (e) {
-    if (e instanceof HttpErr) send(res, e.c, { error: e.message });
-    else { console.error('[error]', req.method, req.url, e && e.stack || e); send(res, 500, { error: 'Something went wrong on the server. Please try again.' }); }
+    if (e instanceof HttpErr) send(res, e.c, { error: e.message }, req);
+    else { console.error('[error]', req.method, req.url, e && e.stack || e); send(res, 500, { error: 'Something went wrong on the server. Please try again.' }, req); }
   }
 });
 
@@ -784,8 +847,13 @@ process.on('SIGTERM', bye);
 if (require.main === module) {
   ready.then(() => {
     server.listen(PORT, '0.0.0.0', () => {
-      console.log(`\n  BMSCE LMS running →  http://localhost:${PORT}\n  Demo login: rishitha@bmsce.ac.in / Student@123  (or sign up)\n  Languages ready:`, Object.entries(HEALTH).filter(([k]) => ['JAVA', 'PYTHON', 'C', 'CPP', 'JAVASCRIPT'].includes(k)).map(([k, v]) => `${k}:${v ? '✓' : '✗ not installed'}`).join('  '), '\n');
+      const langs = Object.entries(HEALTH).filter(([k]) => ['JAVA', 'PYTHON', 'C', 'CPP', 'JAVASCRIPT'].includes(k)).map(([k, v]) => `${k}:${v ? '✓' : '✗ not installed'}`).join('  ');
+      const demoLine = (process.env.NODE_ENV === 'production' && process.env.SHOW_DEMO_BANNER !== '1') ? '' : '\n  Demo login: rishitha@bmsce.ac.in / Student@123  (or sign up)';
+      console.log(`\n  BMSCE LMS running →  http://localhost:${PORT}${demoLine}\n  Languages ready: ${langs}\n`);
     });
+  }).catch(e => {
+    console.error('[startup] Database seed failed:', e && e.stack || e);
+    process.exit(1);
   });
 }
 

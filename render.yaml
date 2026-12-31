@@ -1,0 +1,18 @@
+# Render.com Blueprint (root-level):
+# Deploy lms-main/ via Docker.
+# Note: Persistent Disks on Render require a paid plan (e.g. starter).
+# For persistent SQLite across restarts/deploys on Render, attach a Persistent Disk mounted at /data.
+services:
+  - type: web
+    name: bmsce-lms
+    runtime: docker
+    dockerfilePath: lms-main/Dockerfile
+    dockerContext: lms-main
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - {key: NODE_ENV, value: production}
+      - {key: DATA_DIR, value: /data}
+      - {key: JUDGE_DROP, value: "1"}
+      - {key: TRUST_PROXY, value: "1"}
+      - {key: REQUIRE_SEB, value: "0"}

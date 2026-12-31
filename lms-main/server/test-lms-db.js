@@ -280,6 +280,44 @@ async function req(base, method, urlPath, body, opts = {}) {
     T('Logout clears session cookie', lo.status === 200 && lo.setCookie.includes('Max-Age=0'));
     T('Logged-out session rejected on /api/me (401)', (await req(BASE2, 'GET', '/api/me', undefined, { cookie: cookieA })).status === 401);
     T('Logged-out session rejected on /api/lms/overview (401)', (await req(BASE2, 'GET', '/api/lms/overview', undefined, { cookie: cookieA })).status === 401);
+
+    // 13. Security headers, dotfile protection, health DB flag & email outbox / password reset
+    const hRes = await fetch(BASE2 + '/api/health');
+    const hJson = await hRes.json();
+    T('Health endpoint verifies DB connectivity and sends security headers',
+      hRes.status === 200 && hJson.ok === true && hJson.db === true &&
+      hRes.headers.get('x-content-type-options') === 'nosniff' &&
+      hRes.headers.get('x-frame-options') === 'DENY' &&
+      Boolean(hRes.headers.get('content-security-policy'))
+    );
+    const idxRes = await fetch(BASE2 + '/');
+    T('Static HTML sends security headers',
+      idxRes.status === 200 && idxRes.headers.get('x-frame-options') === 'DENY' &&
+      Boolean(idxRes.headers.get('content-security-policy'))
+    );
+    T('Server source and dotfiles blocked (404)',
+      (await fetch(BASE2 + '/server/db.js')).status === 404 &&
+      (await fetch(BASE2 + '/.gitignore')).status === 404 &&
+      (await fetch(BASE2 + '/.env')).status === 404
+    );
+
+    const forgotRes = await req(BASE2, 'POST', '/api/auth/forgot', { email: 'ananya@bmsce.ac.in' });
+    const outboxFiles = fs.readdirSync(path.join(tmpDir, 'outbox')).filter(f => f.endsWith('.eml'));
+    const resetEml = outboxFiles.map(f => fs.readFileSync(path.join(tmpDir, 'outbox', f), 'utf8')).find(txt => txt.includes('Reset your BMSCE LMS password'));
+    const tokMatch = resetEml && /#reset\?token=([a-f0-9]{64})/.exec(resetEml);
+    T('Welcome & password reset emails queued in outbox with valid token',
+      forgotRes.status === 200 && outboxFiles.length >= 2 && Boolean(tokMatch)
+    );
+    if (tokMatch) {
+      const rTok = tokMatch[1];
+      T('Reset token verifies cleanly', (await req(BASE2, 'POST', '/api/auth/reset/verify', { token: rTok })).status === 200);
+      const rDone = await req(BASE2, 'POST', '/api/auth/reset', { token: rTok, password: 'ResetPassword789' });
+      T('Password reset succeeds and logs in with new password',
+        rDone.status === 200 &&
+        (await req(BASE2, 'POST', '/api/auth/login', { email: 'ananya@bmsce.ac.in', password: 'ResetPassword789' })).status === 200
+      );
+      T('Reset token is single-use (replay rejected 400)', (await req(BASE2, 'POST', '/api/auth/reset/verify', { token: rTok })).status === 400);
+    }
   } finally {
     await stopServerProcess(srv);
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}

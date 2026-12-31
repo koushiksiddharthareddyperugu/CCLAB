@@ -1,5 +1,5 @@
 const TOK={get(){try{return localStorage.getItem('lmsToken')}catch(e){return window._tok||null}},set(v){window._tok=v;try{localStorage.setItem('lmsToken',v)}catch(e){}},clear(){window._tok=null;try{localStorage.removeItem('lmsToken');localStorage.removeItem('lmsUser')}catch(e){}}};
-const escH=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const escH=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const USER_OBJ=()=>{try{return JSON.parse(localStorage.getItem('lmsUser'))||{}}catch(e){return{}}};
 const NAME=()=>USER_OBJ().name||'Student';
 const EMAIL=()=>USER_OBJ().email||'';
@@ -27,7 +27,8 @@ const head=(t,s)=>`<h1 class="ph">${t}</h1><p class="ps">${s}</p>`;
 const SEL=(l,w)=>`<span class="sel" style="min-width:${w||116}px">${l}${ico('chevdown',14)}</span>`;
 const stat=(t,v,f,i)=>`<div class="stat"><div class="srow"><div><div class="st">${t}</div><div class="sv">${v}</div></div><span class="sico">${i}</span></div><div class="sf">${f}</div></div>`;
 
-let OV=null,OV_LOADING=false,CRS_TAB='all',CRS_Q='',CRS_SORT='new',ASG_TAB='all',ASG_Q='',ASG_SORT='due',ASG_CRS='all',QZ_TYPE='all',QZ_PROG='all',QZ_PRS='all',QZ_CRS='all',QZ_SORT='default',PROF_TAB='general',ADMIN_USERS=null;
+let OV=null,OV_LOADING=false,OV_ERR=null,CRS_TAB='all',CRS_Q='',CRS_SORT='new',ASG_TAB='all',ASG_Q='',ASG_SORT='due',ASG_CRS='all',QZ_TYPE='all',QZ_PROG='all',QZ_PRS='all',QZ_CRS='all',QZ_SORT='default',PROF_TAB='general',ADMIN_USERS=null;
+const ovErrCard=(msg)=>`<div class="card" style="text-align:center;padding:32px 24px"><b style="color:var(--err)">${escH(msg||'Could not load data')}</b><p class="mut" style="margin:8px 0 16px">Check your connection and try again.</p><button class="pbtn" onclick="APP.refreshOverview()">Retry</button></div>`;
 
 const relTime=ms=>{
   if(!ms)return'';
@@ -38,7 +39,7 @@ const relTime=ms=>{
   return Math.floor(s/86400)+'d ago';
 };
 const fmtDate=ms=>ms?new Date(ms).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}):'No due date';
-const ensureOv=()=>{if(!OV&&!OV_LOADING&&TOK.get()&&window.api)APP.refreshOverview()};
+const ensureOv=()=>{if(!OV&&!OV_LOADING&&!OV_ERR&&TOK.get()&&window.api)APP.refreshOverview()};
 
 const LVL=(b,i,a,e)=>[b&&`<em class="lv b">Beginner ${b}</em>`,i&&`<em class="lv i">Intermediate ${i}</em>`,a&&`<em class="lv a">Advanced ${a}</em>`,e&&`<em class="lv e">Expert ${e}</em>`].filter(Boolean).join('');
 const topics=[["Basics & Math","Silver","Loops, number theory and simulation — the warm-up before data structures.","2/2",2,LVL(1,1),""],["Arrays","Bronze","Traversal, prefix sums, in-place tricks and matrix walks.","4/4",4,LVL(4),"Basics & Math"],["Hashing","Bronze","Maps and sets for O(1) lookups and frequency counting.","5/5",5,LVL(5),"Arrays"],["Two Pointers & Sliding Window","Bronze","Shrink O(n²) scans to a single pass over sorted or windowed data.","2/2",2,LVL(2),"Arrays, Sorting & Binary Search"],["Sorting & Binary Search","Silver","Order the data, then halve the search space.","3/3",3,LVL(2,1),"Arrays"],["Strings","Bronze","Parsing, matching and transforming text.","3/3",3,LVL(3),"Arrays, Hashing"],["Linked Lists","Silver","Pointer manipulation: reversal, cycles, merging.","11/11",11,LVL(10,1),"Basics & Math"],["Stacks & Queues","Silver","Monotonic stacks, next-greater problems and BFS-style queues.","24/24",24,LVL(19,5),"Arrays, Linked Lists"],["Bit Manipulation","Silver","Masks, XOR tricks and subset enumeration by bits.","2/2",2,LVL(1,1),"Basics & Math"],["Trees & BST","Platinum","Traversals, depth/diameter, BST invariants.","3/3",3,LVL(0,1,1,1),"Linked Lists"],["Greedy","Silver","Locally optimal choices that stay globally optimal.","9/9",9,LVL(8,1),"Sorting & Binary Search"],["Graphs","Platinum","BFS/DFS, shortest paths, topological order, union-find.","14/14",14,LVL(2,4,6,2),"Trees & BST, Stacks & Queues"],["Dynamic Programming","Platinum","Overlapping subproblems: 1-D, 2-D, knapsack and string DP.","4/4",4,LVL(1,1,1,1),"Arrays"],["Advanced Data Structures","Gold","Segment trees, Fenwick trees, sparse tables, sweep line.","1/1",1,LVL(0,0,1),"Trees & BST, Arrays"]];
@@ -99,7 +100,7 @@ dashboard:()=>{
 
 courses:()=>{
   ensureOv();
-  if(!OV)return head('My courses','Browse and enroll in courses to start learning')+'<div class="card mut">Loading courses…</div>';
+  if(!OV)return head('My courses','Browse and enroll in courses to start learning')+(OV_ERR?ovErrCard(OV_ERR):'<div class="card mut">Loading courses…</div>');
   const isStaff=ROLE()==='faculty'||ROLE()==='admin';
   const list=OV.courses.filter(c=>(CRS_TAB==='all'||c.enrolled)&&(!CRS_Q||c.title.toLowerCase().includes(CRS_Q.toLowerCase())||c.tag.toLowerCase().includes(CRS_Q.toLowerCase())||c.code.toLowerCase().includes(CRS_Q.toLowerCase())));
   if(CRS_SORT==='xp')list.sort((a,b)=>b.xpReward-a.xpReward);
@@ -114,7 +115,7 @@ join:()=>`<div class="jc"><div class="jc-i">${ico('book',22)}</div><h2>Join a co
 assignments:()=>{
   ensureOv();
   const isStaff=ROLE()==='faculty'||ROLE()==='admin';
-  if(!OV)return head('Assignments','Everything due across your courses, soonest first. Open one to read it and submit.')+'<div class="card mut">Loading assignments…</div>';
+  if(!OV)return head('Assignments','Everything due across your courses, soonest first. Open one to read it and submit.')+(OV_ERR?ovErrCard(OV_ERR):'<div class="card mut">Loading assignments…</div>');
   const allAsg=OV.assignments||[];
   let list=allAsg.filter(a=>{
     const s=a.mySubmission;
@@ -147,7 +148,7 @@ ${list.length?list.map(a=>{
 
 quizzes:()=>{
   ensureOv();
-  if(!OV)return head('Quizzes','Test your knowledge across your enrolled courses')+'<div class="card mut">Loading quizzes…</div>';
+  if(!OV)return head('Quizzes','Test your knowledge across your enrolled courses')+(OV_ERR?ovErrCard(OV_ERR):'<div class="card mut">Loading quizzes…</div>');
   const qList=OV.quizzes||[];
   const qq=(window.QZ_Q||'').toLowerCase();
   let vis=qList.filter(q=>{
@@ -344,15 +345,20 @@ function showModal(html,maxW='560px'){
 
 window.APP={
   get overview(){return OV},
-  clearOverview(){OV=null;OV_LOADING=false;ADMIN_USERS=null;syncHeaderStats()},
+  clearOverview(){OV=null;OV_LOADING=false;OV_ERR=null;ADMIN_USERS=null;syncHeaderStats()},
   async refreshOverview(silent=false){
     if(!TOK.get()||!window.api)return;
     OV_LOADING=true;
+    OV_ERR=null;
     const r=await window.api('GET','/lms/overview');
     OV_LOADING=false;
     if(r.ok&&r.data){
       OV=r.data;
+      OV_ERR=null;
       syncHeaderStats();
+      if(!silent&&!document.body.classList.contains('arenaMode')&&!document.body.classList.contains('quizMode'))render();
+    }else if(!OV){
+      OV_ERR=(r.data&&r.data.error)||'Could not load LMS data';
       if(!silent&&!document.body.classList.contains('arenaMode')&&!document.body.classList.contains('quizMode'))render();
     }
   },
@@ -537,9 +543,12 @@ window.APP={
       ['Quizzes','quizzes','Technical assessments'],
       ['Assigned problems','problems','Algorithmic topic catalogue'],
       ['Contests','contests','Coding contests'],
-      ['CCO SEE L to V Section January 2027','contest/cie3-ak','19 Dec 2026 · 4 problems'],
+      ['SEE 3 A to K Section January 2027','contest/see3-ak-jan2027','19 Jan 2027 · 6 problems'],
+      ['SEE 3 L to V Section January 2027','contest/see3-lv-jan2027','19 Jan 2027 · 6 problems'],
+      ['CIE 3 L to V Section January 2027','contest/cie3-lv-jan2027','19 Jan 2027 · 6 problems'],
+      ['CIE 3 A to K Section December 2026','contest/cie3-ak','19 Dec 2026 · 4 problems'],
       ['CIE 3 L to V Section December 2026','contest/cie3-lv','19 Dec 2026 · 4 problems'],
-      ['CCO SEE L to V Section January 2027','contest/cie2','05 Dec 2026 · 4 problems'],
+      ['CIE 2 A to K Section December 2026','contest/cie2','05 Dec 2026 · 4 problems'],
       ['CIE 1 5C 5P 4th NOV 2026','contest/cie1','04 Nov 2026 · 6 problems'],
       ['My submissions','submissions','Submission history and code'],
       ['Leaderboard','leaderboard','Department XP rankings'],
