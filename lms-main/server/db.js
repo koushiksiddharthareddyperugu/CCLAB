@@ -125,6 +125,76 @@ const tx = fn => {
   catch (e) { txDepth = 0; try { db.exec('ROLLBACK'); } catch (x) {} throw e; }
 };
 
+const nowMs = () => (process.env.NODE_ENV === 'test' && Number.isFinite(+process.env.LMS_TEST_NOW_MS))
+  ? +process.env.LMS_TEST_NOW_MS
+  : Date.now();
+
+const IST_MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+function parseIstMs(dateStr, timeStr) {
+  const dm = /^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/.exec(String(dateStr || '').trim());
+  const tm = /^(\d{1,2}):(\d{2})\s*(am|pm)$/i.exec(String(timeStr || '').trim());
+  if (!dm || !tm) return null;
+  const dd = parseInt(dm[1], 10);
+  const mm = IST_MONTHS[dm[2].toLowerCase()];
+  const yyyy = parseInt(dm[3], 10);
+  if (!mm || dd < 1 || dd > 31) return null;
+  let hh = parseInt(tm[1], 10) % 12;
+  if (tm[3].toLowerCase() === 'pm') hh += 12;
+  const mi = parseInt(tm[2], 10);
+  const iso = `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}:00+05:30`;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function parseIstLabelMs(label) {
+  const parts = String(label || '').split(',');
+  if (parts.length < 2) return null;
+  return parseIstMs(parts[0], parts.slice(1).join(','));
+}
+
+function formatWaitDuration(ms) {
+  const totalSec = Math.max(1, Math.ceil(ms / 1000));
+  const d = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const parts = [];
+  if (d) parts.push(`${d}d`);
+  if (h) parts.push(`${h}h`);
+  if (m) parts.push(`${m}m`);
+  if (!d && !h) parts.push(`${s}s`);
+  return parts.join(' ');
+}
+
+function getContestWindowState(contestRow, ts = nowMs()) {
+  let info = {};
+  try { info = JSON.parse((contestRow && contestRow.info_json) || '{}'); } catch (e) {}
+  const sch = (info && info.schedule) || {};
+  const enforced = Boolean(sch.enforceWindow);
+  const startsAtMs = Number.isFinite(sch.startsAtMs) ? sch.startsAtMs : (sch.starts ? parseIstLabelMs(sch.starts) : null);
+  const endsAtMs = Number.isFinite(sch.endsAtMs) ? sch.endsAtMs : (sch.ends ? parseIstLabelMs(sch.ends) : null);
+  const beforeStart = enforced && Number.isFinite(startsAtMs) && ts < startsAtMs;
+  const afterEnd = enforced && Number.isFinite(endsAtMs) && ts >= endsAtMs;
+  const phase = !contestRow ? 'unknown'
+    : contestRow.status === 'archived' ? 'archived'
+    : (contestRow.status === 'ended' || afterEnd) ? 'ended'
+    : beforeStart ? 'upcoming'
+    : 'live';
+  return {
+    enforced,
+    startsAtMs,
+    endsAtMs,
+    startsLabel: sch.starts ? `${sch.starts} IST` : '',
+    endsLabel: sch.ends ? `${sch.ends} IST` : '',
+    beforeStart,
+    afterEnd,
+    phase,
+    msUntilStart: Number.isFinite(startsAtMs) ? Math.max(0, startsAtMs - ts) : 0,
+    msUntilEnd: Number.isFinite(endsAtMs) ? Math.max(0, endsAtMs - ts) : null
+  };
+}
+
 function addMinsLabel(startTime, mins) {
   const m = /^(\d{1,2}):(\d{2})\s*(am|pm)$/i.exec(String(startTime || '').trim());
   if (!m) return '';
@@ -144,6 +214,8 @@ function buildContestInfo(c) {
   const dur = c.durationMinutes || 120;
   const et = c.endTime || addMinsLabel(st, dur) || '11:00 am';
   const rct = c.regCloseTime || addMinsLabel(st, 30) || st;
+  const startsAtMs = c.startsAt ? Date.parse(c.startsAt) : parseIstMs(dt, st);
+  const endsAtMs = c.endsAt ? Date.parse(c.endsAt) : parseIstMs(dt, et);
   return {
     subtitle: c.subtitle || 'Competitive · Competitive Coding',
     description: c.description || c.title,
@@ -154,7 +226,13 @@ function buildContestInfo(c) {
       starts: `${dt}, ${st}`,
       ends: `${dt}, ${et}`,
       regOpens: `${dt}, ${st}`,
-      regCloses: `${dt}, ${rct}`
+      regCloses: `${dt}, ${rct}`,
+      timezone: 'IST',
+      startsAtIso: Number.isFinite(startsAtMs) ? new Date(startsAtMs).toISOString() : null,
+      endsAtIso: Number.isFinite(endsAtMs) ? new Date(endsAtMs).toISOString() : null,
+      startsAtMs: Number.isFinite(startsAtMs) ? startsAtMs : null,
+      endsAtMs: Number.isFinite(endsAtMs) ? endsAtMs : null,
+      enforceWindow: Boolean(c.enforceWindow)
     },
     access: c.access || 'COURSE ONLY',
     proctoring: c.proctoring || 'BASIC',
@@ -308,18 +386,18 @@ async function seed() {
     });
   }
 
-  // Safely sync SEE January 2027 contest titles in existing DBs without deleting/recreating records
-  for (const [cid, newTitle] of [
-    ['see3-ak-jan2027', 'SEE A to K Section January 2027'],
-    ['see3-lv-jan2027', 'SEE L to V Section January 2027']
-  ]) {
-    const row = db.prepare('SELECT id,title,info_json FROM contests WHERE id=?').get(cid);
-    if (row) {
-      let infoObj = {};
-      try { infoObj = JSON.parse(row.info_json || '{}'); } catch (e) {}
-      if (row.title !== newTitle || infoObj.description !== newTitle) {
-        infoObj.description = newTitle;
-        db.prepare('UPDATE contests SET title=?,info_json=? WHERE id=?').run(newTitle, JSON.stringify(infoObj), cid);
+  // Safely sync SEE January 2027 contest titles and IST schedules in existing DBs without deleting/recreating records
+  const folderById = new Map(folders.map(f => [f.contest.id, f.contest]));
+  for (const cid of ['see3-ak-jan2027', 'see3-lv-jan2027']) {
+    const cfg = folderById.get(cid);
+    const row = cfg && db.prepare('SELECT id,title,duration_ms,info_json FROM contests WHERE id=?').get(cid);
+    if (row && cfg) {
+      const nextInfo = buildContestInfo(cfg);
+      const nextInfoJson = JSON.stringify(nextInfo);
+      const nextDurMs = (cfg.durationMinutes || 150) * 60000;
+      if (row.title !== cfg.title || row.duration_ms !== nextDurMs || row.info_json !== nextInfoJson) {
+        db.prepare('UPDATE contests SET title=?,duration_ms=?,info_json=? WHERE id=?')
+          .run(cfg.title, nextDurMs, nextInfoJson, cid);
       }
     }
   }
@@ -619,4 +697,16 @@ function seedLmsCatalog(tNow) {
   }
 }
 
-module.exports = { db, tx, seed, dayStr, provisionNewUser };
+module.exports = {
+  db,
+  tx,
+  seed,
+  dayStr,
+  provisionNewUser,
+  nowMs,
+  parseIstMs,
+  parseIstLabelMs,
+  formatWaitDuration,
+  getContestWindowState,
+  buildContestInfo
+};

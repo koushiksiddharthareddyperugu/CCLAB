@@ -179,7 +179,7 @@ async function check(name, fn) {
     })).status, 403);
   });
 
-  await check('Verified SEB CK + BEK allows enter, quiz, run, custom, submit, events, finish — Chrome stripped/blocked', async () => {
+  await check('Verified SEB CK + BEK blocked before 08:30 AM IST, then allowed during A-K exam window — Chrome stripped/blocked', async () => {
     const sebHeadersFor = (p) => ({
       Cookie: stuCookie,
       'User-Agent': sebUa,
@@ -187,6 +187,11 @@ async function check(name, fn) {
       'X-SafeExamBrowser-RequestHash': seb.sha256Hex(BASE + p + sampleBek)
     });
 
+    process.env.LMS_TEST_NOW_MS = String(Date.parse('2027-01-02T08:00:00+05:30'));
+    const earlyEnt = await req('POST', `/api/contests/${targetCid}/enter`, {}, sebHeadersFor(`/api/contests/${targetCid}/enter`));
+    assert.strictEqual(earlyEnt.status, 403, 'Verified SEB must still respect 08:30 AM IST start time');
+
+    process.env.LMS_TEST_NOW_MS = String(Date.parse('2027-01-02T09:00:00+05:30'));
     const ent = await req('POST', `/api/contests/${targetCid}/enter`, {}, sebHeadersFor(`/api/contests/${targetCid}/enter`));
     assert.strictEqual(ent.status, 200);
     assert.strictEqual(ent.data.contest.seb.verified, true);
@@ -244,6 +249,7 @@ async function check(name, fn) {
   });
 
   await new Promise(r => server.close(r));
+  delete process.env.LMS_TEST_NOW_MS;
   try { db.close(); } catch (e) {}
   try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (e) {}
   console.log(`\nGlobal Mandatory SEB tests: ${passed} passed, ${failed} failed\n`);

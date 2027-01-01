@@ -14,11 +14,13 @@ const CODING_MS=120*60*1000;
 function syncDeadline(cid,st){
   if(!st||!st.attempt||st.attempt.status!=='live'){deadline=0;return}
   const srvEnd=Date.now()+st.attempt.timeLeftMs;
+  const schSt=st.contest&&st.contest.scheduleState;
+  const hardEnd=(schSt&&schSt.enforced&&Number.isFinite(schSt.endsAtMs))?Math.min(srvEnd,schSt.endsAtMs):srvEnd;
   if(window.Quiz&&Quiz.isDone(cid,st.attempt.startedAt)){
     let ce=getD()['codingEnd_'+cid];
-    if(!ce||typeof ce!=='number'){ce=Date.now()+((st.contest&&st.contest.durationMs)||CODING_MS);setD('codingEnd_'+cid,ce)}
-    deadline=ce;
-  }else{deadline=srvEnd}
+    if(!ce||typeof ce!=='number'||ce>hardEnd){ce=hardEnd;setD('codingEnd_'+cid,ce)}
+    deadline=Math.min(ce,hardEnd);
+  }else{deadline=hardEnd}
 }
 const when=ms=>new Date(ms).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).toLowerCase();
 const inArena=()=>!!(ST&&ST.attempt&&ST.attempt.status==='live'&&/\/arena$/.test(location.hash));
@@ -186,10 +188,10 @@ document.addEventListener('contextmenu',e=>{if(inArena()){e.preventDefault();ev(
 /* helpers */
 const loading=()=>ERR?`<div class="card" style="margin:40px auto;max-width:520px;text-align:center"><b style="color:var(--err)">${esc(ERR)}</b><p class="mut" style="margin:12px 0 16px">Make sure the server is running.</p><button class="btn2" style="width:auto;padding:9px 20px" onclick="CT.retry()">Retry</button></div>`:'<div class="card mut" style="margin:40px auto;max-width:520px;text-align:center">Loading…</div>';
 const sec=t=>`<div class="card"><h3 style="margin-bottom:14px">${t[0]}</h3>${t[1]}</div>`;
-const chipFor=s=>s==='ended'?'Ended':s==='archived'?'Archived':'Live';
+const chipFor=s=>s==='ended'?'Ended':s==='archived'?'Archived':s==='upcoming'?'Upcoming':'Live';
 const dur=ms=>{const m=Math.round(ms/60000);return m>=60?Math.floor(m/60)+'h'+(m%60?' '+m%60+'m':''):m+'m'};
 const durLong=ms=>{const m=Math.round(ms/60000);const h=Math.floor(m/60),r=m%60;return(h?h+(h===1?' hour':' hours'):'')+(h&&r?' ':'')+(r?r+' mins':'')};
-const parseDate=(dStr)=>{const t=Date.parse(String(dStr||'').replace(/,.*$/,''));return isNaN(t)?0:t};
+const parseDate=(dStr)=>{const s=String(dStr||'').trim(),m=/^(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})(?:,\s*(\d{1,2}:\d{2}\s*(?:am|pm)))?/i.exec(s);if(m){const t=Date.parse(m[1]+(m[2]?' '+m[2]:''));if(!isNaN(t))return t}const t=Date.parse(s.replace(/,.*$/,''));return isNaN(t)?0:t};
 
 P.contests=()=>{
   const isAdm=(typeof ROLE==='function'&&ROLE()==='admin');
@@ -199,8 +201,8 @@ P.contests=()=>{
   let list=LST.filter(c=>{
     const st=c.status;
     if(C_TAB==='live'&&st!=='live')return false;
-    if(C_TAB==='upcoming'&&!((c.id.startsWith('cie3')||c.id.startsWith('see3'))&&st==='live'))return false;
-    if(C_TAB==='past'&&st==='live')return false;
+    if(C_TAB==='upcoming'&&st!=='upcoming'&&!((c.id.startsWith('cie3')||c.id.startsWith('see3'))&&st==='live'))return false;
+    if(C_TAB==='past'&&(st==='live'||st==='upcoming'))return false;
     if(C_STATUS!=='all'&&st!==C_STATUS)return false;
     if(C_Q){const ql=C_Q.toLowerCase();const d=(c.info&&c.info.description)||'';if(!c.title.toLowerCase().includes(ql)&&!d.toLowerCase().includes(ql))return false}
     return true;
@@ -211,7 +213,7 @@ P.contests=()=>{
 
   return`${H}<div class="tabs2">${[['all','All'],['live','Live now'],['upcoming','Upcoming'],['past','Past']].map(x=>`<span class="${C_TAB===x[0]?'on':''}" onclick="CT.setFilter('tab','${x[0]}')">${x[1]}</span>`).join('')}</div>
 <div class="row" style="margin-bottom:12px"><div class="sbx" style="width:448px">${ico('search',16)}<input id="cq" class="sinp" value="${esc(C_Q)}" placeholder="Search contests..." oninput="CT.setFilter('q',this.value)"></div><div class="rsel"><span class="mut14">${list.length} result${list.length===1?'':'s'}</span><select class="sel" style="width:165px" onchange="CT.setFilter('sort',this.value)"><option value="newest" ${C_SORT==='newest'?'selected':''}>Newest First</option><option value="oldest" ${C_SORT==='oldest'?'selected':''}>Oldest First</option><option value="part" ${C_SORT==='part'?'selected':''}>Most Participants</option></select></div></div>
-<div class="frow">${ico('sliders',16)}<select class="sel" style="width:120px" onchange="CT.setFilter('status',this.value)"><option value="all" ${C_STATUS==='all'?'selected':''}>Status: All</option><option value="live" ${C_STATUS==='live'?'selected':''}>Live</option><option value="ended" ${C_STATUS==='ended'?'selected':''}>Ended</option><option value="archived" ${C_STATUS==='archived'?'selected':''}>Archived</option></select>${SEL('Type')}${SEL('Access')}${SEL('My Contests')}</div>
+<div class="frow">${ico('sliders',16)}<select class="sel" style="width:120px" onchange="CT.setFilter('status',this.value)"><option value="all" ${C_STATUS==='all'?'selected':''}>Status: All</option><option value="live" ${C_STATUS==='live'?'selected':''}>Live</option><option value="upcoming" ${C_STATUS==='upcoming'?'selected':''}>Upcoming</option><option value="ended" ${C_STATUS==='ended'?'selected':''}>Ended</option><option value="archived" ${C_STATUS==='archived'?'selected':''}>Archived</option></select>${SEL('Type')}${SEL('Access')}${SEL('My Contests')}</div>
 <div class="cgrid">${list.length?list.map(c=>{
     const info=c.info||{};
     const sebReq=!!(c.seb&&c.seb.required);
@@ -219,17 +221,35 @@ P.contests=()=>{
     let tags=(info.tags||['Course','Proctored','ICPC']).filter(t=>t!=='SEB Required'&&(procMode!=='NONE'||t!=='Proctored'));
     if(sebReq)tags=[...tags,'SEB Required'];
     const chipIcon=t=>t==='Course'?ico('lock',12):t==='Proctored'?ico('shield',12):t==='SEB Required'?ico('shieldcheck',12):t==='Code'?ico('code',12):'';
-    return`<div class="ccard"><div class="cc-t"><b title="${esc(c.title)}">${esc(c.title)}</b><span class="cc-c ${c.status==='live'?'live':''}">${chipFor(c.status)}</span></div><p class="cc-s">${esc(info.subtitle||'Competitive · Competitive Coding')}</p><p class="cc-d">${esc(info.description||c.title)}</p><div class="cc-st"><span>${ico('users',16)}${c.participants}</span><span>${ico('trophy',16)}${c.problems} problems</span><span>${ico('clock',16)}${dur(c.durationMs)}</span></div><div class="cc-ch">${tags.map(t=>`<span class="${t==='Proctored'?'proc-chip':t==='SEB Required'?'seb-chip':''}">${chipIcon(t)}${esc(t)}</span>`).join('')}</div><div class="cc-dt">${ico('calendar',12)}${esc(info.dateLabel||'19 Dec 2026, 09:00 am')}</div><a class="cc-b" href="#contest/${c.id}">View Details</a></div>`;
+    const dtLabel=info.schedule&&info.schedule.enforceWindow&&info.schedule.ends?`${info.dateLabel} – ${info.schedule.ends.replace(/^.*,\s*/,'')} IST`:`${info.dateLabel||'19 Dec 2026, 09:00 am'} IST`;
+    return`<div class="ccard"><div class="cc-t"><b title="${esc(c.title)}">${esc(c.title)}</b><span class="cc-c ${c.status==='live'?'live':''}">${chipFor(c.status)}</span></div><p class="cc-s">${esc(info.subtitle||'Competitive · Competitive Coding')}</p><p class="cc-d">${esc(info.description||c.title)}</p><div class="cc-st"><span>${ico('users',16)}${c.participants}</span><span>${ico('trophy',16)}${c.problems} problems</span><span>${ico('clock',16)}${dur(c.durationMs)}</span></div><div class="cc-ch">${tags.map(t=>`<span class="${t==='Proctored'?'proc-chip':t==='SEB Required'?'seb-chip':''}">${chipIcon(t)}${esc(t)}</span>`).join('')}</div><div class="cc-dt">${ico('calendar',12)}${esc(dtLabel)}</div><a class="cc-b" href="#contest/${c.id}">View Details</a></div>`;
   }).join(''):'<div class="card mut" style="grid-column:1/-1;text-align:center">No contests match your filters.</div>'}</div>`;
 };
 
 function detail(){
   if(!ST)return loading();
   const A=ST.attempt,done=A&&A.status==='done',live=A&&A.status==='live',qDone=live&&window.Quiz&&Quiz.isDone(ST.contest.id,A.startedAt),T=esc(ST.contest.title);
-  const info=ST.contest.info||{},sch=info.schedule||{};
+  const info=ST.contest.info||{},sch=info.schedule||{},schSt=ST.contest.scheduleState||{};
+  const phase=done?'ended':(schSt.phase||ST.contest.status||'live');
+  const upcoming=phase==='upcoming'&&!done,closed=phase==='ended'&&!done;
   const procMode=info.proctoring||'BASIC',accessMode=info.access||'COURSE ONLY',org=info.organizer||'Admin';
   const enterLabel=qDone?'Enter Coding Arena':live?'Resume Quiz':'Enter Arena';
-  const status=`<div class="stbox"><b style="color:var(--grn);font-size:16px">Registered</b><div class="mut">Rank #${A?ST.rank:'—'} · Score: ${ST.score}</div>${done?`<small class="mut fin">${ico('checkcircle',13)} You finished this contest — the arena is locked.</small>`:qDone?`<small class="mut fin" style="color:var(--grn)">${ico('checkcircle',13)} Technical Aptitude Quiz submitted — ready for coding.</small>`:''}</div>${done?'':`<button class="btn enter" onclick="CT.enter('${ST.contest.id}')">${ico('play',14)} ${enterLabel}</button>`}`;
+  const waitMs=(upcoming&&schSt.startsAtMs)?Math.max(0,schSt.startsAtMs-Date.now()):0;
+  const statusMsg=done
+    ?`<small class="mut fin">${ico('checkcircle',13)} You finished this contest — the arena is locked.</small>`
+    :upcoming
+      ?`<small class="mut fin" style="color:var(--acc)">${ico('clock',13)} Starts ${esc(sch.starts||'')} IST · Starts in <span id="ctWait" class="mono">${fmt(waitMs)}</span></small>`
+      :closed
+        ?`<small class="mut fin">${ico('clock',13)} Examination ended (${esc(sch.ends||'')} IST) — submissions closed.</small>`
+        :qDone
+          ?`<small class="mut fin" style="color:var(--grn)">${ico('checkcircle',13)} Technical Aptitude Quiz submitted — ready for coding.</small>`
+          :'';
+  const actionBtn=done||closed
+    ?''
+    :upcoming
+      ?`<button class="btn enter" disabled style="opacity:.6;cursor:not-allowed">${ico('clock',14)} Opens at ${esc((sch.starts||'').replace(/^.*,\s*/,''))} IST</button>`
+      :`<button class="btn enter" onclick="CT.enter('${ST.contest.id}')">${ico('play',14)} ${enterLabel}</button>`;
+  const status=`<div class="stbox"><b style="color:var(--grn);font-size:16px">Registered</b><div class="mut">Rank #${A?ST.rank:'—'} · Score: ${ST.score}</div>${statusMsg}</div>${actionBtn}`;
   const rules=sec(['Rules & Settings',`<div class="g2e"><span>${ico('clock',16)}Duration: ${durLong(ST.contest.durationMs)}</span><span>${ico('trophy',16)}Scoring: ICPC</span><span>${ico('code',16)}Max Submissions: ${ST.contest.maxSubs}/problem</span><span>${ico('users',16)}Capacity: ${ST.contest.participants} (unlimited)</span></div>${procMode!=='NONE'&&procMode!=='OFF'?`<div class="proc"><b class="procH">${ico('shield',16)}Proctored Contest (${esc(procMode)})</b><p style="margin-top:10px"><span class="chip">No Copy/Paste</span><span class="chip">No Tab Switch</span><span class="chip">Fullscreen Required</span></p></div>`:''}<p class="mut" style="margin-top:14px">Allowed languages: <b style="color:var(--tx)">PYTHON, JAVA, C, CPP</b></p>`]);
   const n=ST.problems.length||1,pc=Math.round(ST.score/(n*100)*100),solved=Math.round(ST.score/100);
   const results=done?sec(['Your Results',`<div class="g4" style="margin-bottom:16px"><div class="card" style="margin:0"><div class="mut">Rank</div><b style="font-size:26px;color:var(--acc)">#${ST.rank}</b></div><div class="card" style="margin:0"><div class="mut">Score</div><b style="font-size:26px;color:var(--yel)">${ST.score} / ${n*100}</b></div><div class="card" style="margin:0"><div class="mut">Solved</div><b style="font-size:26px;color:var(--grn)">${solved} / ${n}</b></div><div class="card" style="margin:0"><div class="mut">Integrity</div><b style="font-size:26px;color:var(--grn)">${ST.integrity.pct}%</b></div></div><div class="mut" style="margin-bottom:6px">Performance — ${pc}%</div><div class="bar" style="margin-bottom:18px"><i style="width:${pc}%;background:${pc>=50?'var(--grn)':'var(--org)'}"></i></div><table><tr><th>Problem</th><th>Verdict</th><th>Tests passed</th><th>Attempts</th><th>Points</th></tr>${ST.problems.map(p=>{const s=p.my;return`<tr><td><b>${p.id}. ${esc(p.title)}</b></td><td>${s?`<span class="${s.ok?'ok':'bad'}">${esc(s.verdict)}</span>`:'<span class="mut">Not attempted</span>'}</td><td>${s?s.best+' / '+s.total:'—'}</td><td>${s?s.attempts:0}/${ST.contest.maxSubs}</td><td>${s&&s.ok?p.points:0}</td></tr>`}).join('')}</table>`]):'';
@@ -242,7 +262,7 @@ function detail(){
 <div class="card"><div class="row" style="align-items:flex-start;gap:12px"><div><b class="pint">${ico('shield',18)}My proctoring integrity</b><p class="mut" style="margin-top:6px">What our proctoring recorded about your session. This is visible only to you and the organisers.</p></div><b class="mono" style="color:${intColor};font-size:28px">${ST.integrity.pct}%</b></div><p class="mut" style="margin:16px 0">${flags?'Integrity flags were recorded for this session.':'No integrity flags recorded. Clean session — nice.'}</p><div class="g4s">${ib}</div><button class="lk" onclick="CT.act()">${ico(showAct?'up':'chevdown',14)} ${showAct?'Hide':'Show'} detailed activity</button>${acts}</div>
 <div class="card"><h3>Details</h3><p class="mut" style="margin-bottom:10px">All times in IST</p>${row(ico('calendar',16)+' Starts',esc(sch.starts||'19 Dec 2026, 09:00 am'))}${row(ico('calendar',16)+' Ends',esc(sch.ends||'19 Dec 2026, 11:00 am'))}<hr>${row(ico('userplus',16)+' Reg. Opens',esc(sch.regOpens||'19 Dec 2026, 09:00 am'))}${row(ico('userplus',16)+' Reg. Closes',esc(sch.regCloses||'19 Dec 2026, 09:30 am'))}${row(ico('clock',16)+' Duration',durLong(ST.contest.durationMs))}${row(ico('trophy',16)+' Problems',ST.problems.length)}${row(ico('users',16)+' Participants',ST.contest.participants)}${row('Access','<span class="chipc">'+ico('lock',12)+' '+esc(accessMode)+'</span>')}${row('Proctoring','<span class="chipc">'+ico('shield',12)+' '+esc(procMode)+'</span>')}${row('Organizer',esc(org))}</div>
 <div class="card"><h3 style="margin-bottom:14px">Quick Links</h3>${[['Editorials','book'],['Certificates','award'],['Virtual Participation','refresh'],['Spaced Repetition','brain']].map(x=>`<button class="ql" onclick="CT.toast('${x[0]} will be available after results are published')">${ico(x[1],16)}${x[0]}</button>`).join('')}<a class="ql" href="#submissions">${ico('filetext',16)}All Submissions</a><button class="lk" style="margin-top:14px" onclick="CT.reset()">${ico('refresh',14)} Reset demo attempt</button></div>`;
-  return`<div class="row" style="align-items:flex-start;margin-bottom:20px"><div style="display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap"><a class="back" href="#contests">${ico('arrowleft',16)}Back to contests</a><div><h1 style="display:inline">${T}</h1> <span class="chip" style="vertical-align:middle">${done?'Ended':'Live'}</span><p class="mut" style="font-size:16px;margin-top:6px">COMPETITIVE · ICPC scoring · Competitive Coding</p></div></div><a class="btn2 lnk" style="width:auto;margin:0;padding:11px 22px" href="#contest/${ST.contest.id}/lb">${ico('bars',16)}Leaderboard</a></div>
+  return`<div class="row" style="align-items:flex-start;margin-bottom:20px"><div style="display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap"><a class="back" href="#contests">${ico('arrowleft',16)}Back to contests</a><div><h1 style="display:inline">${T}</h1> <span class="chip" style="vertical-align:middle">${chipFor(phase)}</span><p class="mut" style="font-size:16px;margin-top:6px">COMPETITIVE · ICPC scoring · Competitive Coding</p></div></div><a class="btn2 lnk" style="width:auto;margin:0;padding:11px 22px" href="#contest/${ST.contest.id}/lb">${ico('bars',16)}Leaderboard</a></div>
 <div class="ctabs">${[['ov','Overview'],['pb',`Problems (${ST.problems.length})`],['an','Announcements (0)']].map(t=>`<span class="${tab===t[0]?'on':''}" onclick="CT.tab('${t[0]}')" style="cursor:pointer">${t[1]}</span>`).join('')}</div><div class="g2e2"><div>${body}</div><div>${side}</div></div>`;
 }
 
@@ -292,6 +312,19 @@ window.afterRender=full=>{
     }
   }
   if(!/\/arena$/.test(full)&&!/^quiz\//.test(full)){window.Quiz&&Quiz.forget&&Quiz.forget()}
+  if(a[0]==='contest'&&a[1]&&a[1]!=='dummy'&&!a[2]&&ST&&ST.contest&&ST.contest.id===a[1]){
+    const schSt=ST.contest.scheduleState||{};
+    if(schSt.phase==='upcoming'&&schSt.startsAtMs&&!(ST.attempt&&ST.attempt.status==='done')){
+      const tickWait=()=>{
+        const el=document.getElementById('ctWait');
+        const left=schSt.startsAtMs-Date.now();
+        if(el)el.textContent=fmt(left);
+        if(left<=0){clearInterval(TI);TI=null;load(a[1])}
+      };
+      tickWait();
+      TI=setInterval(tickWait,1000);
+    }
+  }
   if(/^quiz\/(.+)$/.test(full)){
     const qid=full.split('/')[1];
     window.Arena&&Arena.forget&&Arena.forget();

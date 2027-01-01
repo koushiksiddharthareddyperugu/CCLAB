@@ -1,5 +1,5 @@
 'use strict';
-const { db, tx, dayStr } = require('./db');
+const { db, tx, dayStr, nowMs, getContestWindowState } = require('./db');
 
 function parseDayMs(s) {
   const [y, m, d] = s.split('-').map(Number);
@@ -324,6 +324,21 @@ function listQuizzesForUser(userId) {
     const inProg = Boolean(att && att.status === 'in_progress');
     const total = (att && att.total) || q.display_questions || q.question_count || 10;
     const scorePct = done ? Math.round(((att.score || 0) / Math.max(1, total)) * 100) : null;
+    let scheduleState = null;
+    if (q.contest_id) {
+      const cRow = db.prepare('SELECT id,status,info_json FROM contests WHERE id=?').get(q.contest_id);
+      if (cRow) {
+        const win = getContestWindowState(cRow, nowMs());
+        scheduleState = {
+          phase: win.phase,
+          enforced: win.enforced,
+          startsAtMs: win.startsAtMs,
+          endsAtMs: win.endsAtMs,
+          startsLabel: win.startsLabel,
+          endsLabel: win.endsLabel
+        };
+      }
+    }
     return {
       id: q.id,
       title: q.title,
@@ -335,6 +350,7 @@ function listQuizzesForUser(userId) {
       questionCount: q.display_questions != null ? q.display_questions : q.question_count,
       timeLimitMin: q.time_limit_min,
       closedLabel: q.closed_label || '',
+      scheduleState,
       xpReward: q.xp_reward,
       passPct: q.pass_pct,
       attemptStatus: done ? 'submitted' : pendingRev ? 'pending_review' : inProg ? 'in_progress' : 'not_started',
@@ -355,9 +371,29 @@ function isContestQuizDone(userId, contestId, attemptStartedAt) {
   return Boolean(row && row.status === 'submitted');
 }
 
+function checkQuizWindow(quiz, action = 'enter') {
+  if (!quiz || !quiz.contest_id) return { win: null, blocked: null };
+  const cRow = db.prepare('SELECT id,status,info_json FROM contests WHERE id=?').get(quiz.contest_id);
+  if (!cRow) return { win: null, blocked: null };
+  const win = getContestWindowState(cRow, nowMs());
+  if (!win.enforced) return { win, blocked: null };
+  if (win.beforeStart) {
+    return { win, blocked: { error: `This examination has not started yet. Scheduled start: ${win.startsLabel}.`, code: 403 } };
+  }
+  if (win.afterEnd) {
+    const msg = (action === 'submit' || action === 'save')
+      ? `This examination ended at ${win.endsLabel}. New submissions are closed.`
+      : `This examination ended at ${win.endsLabel}. Entry is closed.`;
+    return { win, blocked: { error: msg, code: 403 } };
+  }
+  return { win, blocked: null };
+}
+
 function startOrResumeQuiz(userId, quizId, attemptKey = 'standalone') {
   const quiz = db.prepare('SELECT * FROM quizzes WHERE id=?').get(quizId);
   if (!quiz) return { error: 'Quiz not found', code: 404 };
+  const { win, blocked } = checkQuizWindow(quiz, 'enter');
+  if (blocked) return blocked;
   const qs = db.prepare('SELECT ord,question,code,prompt,options_json,points FROM quiz_questions WHERE quiz_id=? ORDER BY ord ASC').all(quizId)
     .map(r => ({
       ord: r.ord,
@@ -370,19 +406,20 @@ function startOrResumeQuiz(userId, quizId, attemptKey = 'standalone') {
   if (!qs.length) return { error: 'Quiz has no questions configured', code: 400 };
 
   const key = String(attemptKey || 'standalone').slice(0, 64);
-  const t = Date.now();
+  const t = nowMs();
   const durMs = (quiz.time_limit_min || 20) * 60 * 1000;
+  const maxExp = (win && win.enforced && Number.isFinite(win.endsAtMs)) ? Math.min(t + durMs, win.endsAtMs) : (t + durMs);
 
   let att = db.prepare('SELECT * FROM quiz_attempts WHERE quiz_id=? AND user_id=? AND attempt_key=?').get(quizId, userId, key);
   // Allow retaking Practice standalone quizzes if previous attempt was already submitted and key === 'standalone'
   if (att && att.status === 'submitted' && quiz.kind === 'Practice' && key === 'standalone') {
     const newKey = 'practice-' + t;
     db.prepare('INSERT INTO quiz_attempts(quiz_id,user_id,attempt_key,started_at,expires_at,answers_json,current_idx,total,status) VALUES(?,?,?,?,?,?,0,?,?)')
-      .run(quizId, userId, newKey, t, t + durMs, JSON.stringify(new Array(qs.length).fill(null)), qs.length, 'in_progress');
+      .run(quizId, userId, newKey, t, maxExp, JSON.stringify(new Array(qs.length).fill(null)), qs.length, 'in_progress');
     att = db.prepare('SELECT * FROM quiz_attempts WHERE quiz_id=? AND user_id=? AND attempt_key=?').get(quizId, userId, newKey);
   } else if (!att) {
     db.prepare('INSERT INTO quiz_attempts(quiz_id,user_id,attempt_key,started_at,expires_at,answers_json,current_idx,total,status) VALUES(?,?,?,?,?,?,0,?,?)')
-      .run(quizId, userId, key, t, t + durMs, JSON.stringify(new Array(qs.length).fill(null)), qs.length, 'in_progress');
+      .run(quizId, userId, key, t, maxExp, JSON.stringify(new Array(qs.length).fill(null)), qs.length, 'in_progress');
     att = db.prepare('SELECT * FROM quiz_attempts WHERE quiz_id=? AND user_id=? AND attempt_key=?').get(quizId, userId, key);
   }
 
@@ -391,6 +428,9 @@ function startOrResumeQuiz(userId, quizId, attemptKey = 'standalone') {
   if (!Array.isArray(answers) || answers.length !== qs.length) {
     answers = new Array(qs.length).fill(null);
   }
+  const effectiveExp = (win && win.enforced && Number.isFinite(win.endsAtMs))
+    ? Math.min(att.expires_at || (att.started_at + durMs), win.endsAtMs)
+    : (att.expires_at || (att.started_at + durMs));
 
   return {
     quiz: {
@@ -408,7 +448,7 @@ function startOrResumeQuiz(userId, quizId, attemptKey = 'standalone') {
       attemptKey: att.attempt_key,
       status: att.status,
       startedAt: att.started_at,
-      expiresAt: att.expires_at || (att.started_at + durMs),
+      expiresAt: effectiveExp,
       currentIdx: att.current_idx || 0,
       answers,
       score: att.score,
@@ -418,6 +458,10 @@ function startOrResumeQuiz(userId, quizId, attemptKey = 'standalone') {
 }
 
 function saveQuizProgress(userId, quizId, attemptKey, answers, currentIdx) {
+  const quiz = db.prepare('SELECT * FROM quizzes WHERE id=?').get(quizId);
+  if (!quiz) return { error: 'Quiz not found', code: 404 };
+  const { blocked } = checkQuizWindow(quiz, 'save');
+  if (blocked) return blocked;
   const key = String(attemptKey || 'standalone').slice(0, 64);
   const att = db.prepare('SELECT * FROM quiz_attempts WHERE quiz_id=? AND user_id=? AND attempt_key=?').get(quizId, userId, key);
   if (!att) return { error: 'Quiz attempt not found', code: 404 };
@@ -430,13 +474,15 @@ function saveQuizProgress(userId, quizId, attemptKey, answers, currentIdx) {
   const idx = Number.isInteger(currentIdx) ? Math.max(0, Math.min(qCount - 1, currentIdx)) : att.current_idx;
   db.prepare('UPDATE quiz_attempts SET answers_json=?,current_idx=? WHERE id=?')
     .run(JSON.stringify(cleanAns), idx, att.id);
-  return { ok: true, savedAt: Date.now() };
+  return { ok: true, savedAt: nowMs() };
 }
 
 function submitQuizAttempt(userId, quizId, attemptKey, answers) {
   return tx(() => {
     const quiz = db.prepare('SELECT * FROM quizzes WHERE id=?').get(quizId);
     if (!quiz) return { error: 'Quiz not found', code: 404 };
+    const { blocked } = checkQuizWindow(quiz, 'submit');
+    if (blocked) return blocked;
     const key = String(attemptKey || 'standalone').slice(0, 64);
     let att = db.prepare('SELECT * FROM quiz_attempts WHERE quiz_id=? AND user_id=? AND attempt_key=?').get(quizId, userId, key);
     if (!att) {

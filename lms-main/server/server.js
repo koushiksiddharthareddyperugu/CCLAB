@@ -1,7 +1,7 @@
 'use strict';
 /* BMSCE LMS backend — zero dependencies. Needs Node 22.13+ (built-in SQLite). Run: node server.js */
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { db, tx, seed, provisionNewUser } = require('./db');
+const { db, tx, seed, provisionNewUser, nowMs, formatWaitDuration, getContestWindowState } = require('./db');
 const { hashPassword, verifyPassword, needsRehash, passwordProblem, DUMMY_HASH } = require('./passwords');
 const lms = require('./lms');
 const mailer = require('./mailer');
@@ -11,7 +11,7 @@ const seb = require('./seb');
 
 const ready = seed();
 const HEALTH = J.detect();
-const PORT = +process.env.PORT || 3000, ROOT = path.join(__dirname, '..'), now = () => Date.now();
+const PORT = +process.env.PORT || 3000, ROOT = path.join(__dirname, '..'), now = nowMs;
 const REQUIRE_SEB = true;
 const GLOBAL_SEB_MANDATORY = true;
 const SEB_SESSION_TTL_MS = Math.max(5 * 60e3, (+process.env.SEB_SESSION_TTL_MIN || 240) * 60e3);
@@ -414,9 +414,16 @@ const failed = key => { pruneMap(fails, 10 * 60e3); const f = fails.get(key); fa
 const parseInfo = raw => { try { return JSON.parse(raw || '{}'); } catch (e) { return {}; } };
 const getContest = id => db.prepare('SELECT * FROM contests WHERE id=?').get(id) || bad(404, 'Contest not found');
 const getAttempt = (uid, cid) => db.prepare('SELECT * FROM attempts WHERE user_id=? AND contest_id=?').get(uid, cid);
+function contestDeadline(a, c) {
+  const win = getContestWindowState(c, now());
+  const attemptEnd = a ? (a.started_at + c.duration_ms) : Infinity;
+  return win.enforced && Number.isFinite(win.endsAtMs) ? Math.min(attemptEnd, win.endsAtMs) : attemptEnd;
+}
 function sync(a, c) {
-  if (a && a.status === 'live' && now() >= a.started_at + c.duration_ms) {
-    db.prepare("UPDATE attempts SET status='done',finished_at=? WHERE id=?").run(a.started_at + c.duration_ms, a.id);
+  if (!a || a.status !== 'live') return a;
+  const endMs = contestDeadline(a, c);
+  if (Number.isFinite(endMs) && now() >= endMs) {
+    db.prepare("UPDATE attempts SET status='done',finished_at=? WHERE id=?").run(endMs, a.id);
     a.status = 'done';
   }
   return a;
@@ -453,10 +460,10 @@ function myStats(uid, cid) {
 }
 
 function detail(u, cid, req = null, res = null) {
-  const c = getContest(cid), a = sync(getAttempt(u.id, cid), c), live = !!a && a.status === 'live', my = myStats(u.id, cid);
+  const c = getContest(cid), win = getContestWindowState(c, now()), a = sync(getAttempt(u.id, cid), c), live = !!a && a.status === 'live', my = myStats(u.id, cid);
   const sebState = verifyContestSeb(req, res, u, c, { action: 'contest_detail', logFailure: false });
   const info = sebState.info || parseInfo(c.info_json);
-  const canRevealProblems = live && (!sebState.required || sebState.verified);
+  const canRevealProblems = live && !win.beforeStart && !win.afterEnd && (!sebState.required || sebState.verified);
   const probs = db.prepare('SELECT * FROM problems WHERE contest_id=? ORDER BY ord').all(cid).map(p => {
     const cnt = k => db.prepare('SELECT COUNT(*) n FROM tests WHERE contest_id=? AND problem_id=? AND kind=?').get(cid, p.id, k).n;
     const locked = live && sebState.required && !sebState.verified;
@@ -500,8 +507,18 @@ function detail(u, cid, req = null, res = null) {
       durationMs: c.duration_ms,
       maxSubs: c.max_subs,
       participants: c.participants,
-      status: c.status,
+      status: win.phase,
       info,
+      scheduleState: {
+        phase: win.phase,
+        enforced: win.enforced,
+        startsAtMs: win.startsAtMs,
+        endsAtMs: win.endsAtMs,
+        msUntilStart: win.msUntilStart,
+        msUntilEnd: win.msUntilEnd,
+        startsLabel: win.startsLabel,
+        endsLabel: win.endsLabel
+      },
       seb: {
         required: sebState.required,
         verified: sebState.verified,
@@ -515,7 +532,7 @@ function detail(u, cid, req = null, res = null) {
         expiresAt: sebState.expiresAt
       }
     },
-    attempt: a ? { status: a.status, startedAt: a.started_at, timeLeftMs: a.status === 'live' ? Math.max(0, a.started_at + c.duration_ms - now()) : 0, quizDone: lms.isContestQuizDone(u.id, cid, a.started_at) } : null,
+    attempt: a ? { status: a.status, startedAt: a.started_at, timeLeftMs: a.status === 'live' ? Math.max(0, contestDeadline(a, c) - now()) : 0, quizDone: lms.isContestQuizDone(u.id, cid, a.started_at) } : null,
     problems: probs,
     score: a ? scoreOf(a, cid) : 0,
     rank: a ? rankOf(a, cid) : null,
@@ -525,7 +542,9 @@ function detail(u, cid, req = null, res = null) {
 }
 
 function liveCtx(u, cid, pid, body) {
-  const c = getContest(cid), a = sync(getAttempt(u.id, cid), c);
+  const c = getContest(cid), win = getContestWindowState(c, now()), a = sync(getAttempt(u.id, cid), c);
+  if (win.beforeStart) bad(403, `This examination has not started yet. Scheduled start: ${win.startsLabel}.`);
+  if (win.afterEnd) bad(403, `This examination ended at ${win.endsLabel} — new submissions are closed.`);
   if (!a) bad(403, 'Enter the arena first');
   if (a.status !== 'live') bad(403, 'This contest has ended — the arena is locked');
   const p = db.prepare('SELECT * FROM problems WHERE contest_id=? AND id=?').get(cid, pid) || bad(404, 'Problem not found');
@@ -961,12 +980,17 @@ R('GET', '/api/admin/contests', c => {
   const contests = db.prepare('SELECT * FROM contests ORDER BY rowid').all().map(x => {
     const { cfg, required, primaryConfigKey, primaryStartUrl } = contestSebConfigForReq(c.req, x);
     const info = parseInfo(x.info_json);
+    const win = getContestWindowState(x, ts);
     const activeSessions = db.prepare('SELECT COUNT(*) n FROM seb_sessions WHERE contest_id=? AND revoked_at IS NULL AND expires_at>?').get(x.id, ts).n;
     const deniedCount = db.prepare("SELECT COUNT(*) n FROM seb_audit_logs WHERE contest_id=? AND status='denied'").get(x.id).n;
     return {
       id: x.id,
       title: x.title,
       status: x.status,
+      durationMs: x.duration_ms,
+      dateLabel: info.dateLabel || '',
+      schedule: info.schedule || null,
+      scheduleStatus: win.phase,
       proctoring: String((info && info.proctoring) || 'BASIC').toUpperCase(),
       mode: contestModeLabel(required, info),
       seb: {
@@ -1098,6 +1122,7 @@ R('GET', '/api/admin/seb/audit', c => {
 
 R('GET', '/api/contests', c => ({
   contests: db.prepare('SELECT * FROM contests ORDER BY rowid').all().map(x => {
+    const win = getContestWindowState(x, now());
     const a = sync(getAttempt(c.u.id, x.id), x);
     const sebState = verifyContestSeb(c.req, c.res, c.u, x, { logFailure: false });
     const info = sebState.info || parseInfo(x.info_json);
@@ -1107,9 +1132,17 @@ R('GET', '/api/contests', c => ({
       participants: x.participants,
       durationMs: x.duration_ms,
       problems: db.prepare('SELECT COUNT(*) n FROM problems WHERE contest_id=?').get(x.id).n || (x.id === 'dummy' ? 5 : 0),
-      status: x.status === 'archived' ? 'archived' : (x.status === 'ended' || (a && a.status === 'done')) ? 'ended' : 'live',
+      status: x.status === 'archived' ? 'archived' : (x.status === 'ended' || win.afterEnd || (a && a.status === 'done')) ? 'ended' : win.beforeStart ? 'upcoming' : 'live',
       attempt: a ? a.status : null,
       info,
+      scheduleState: {
+        phase: win.phase,
+        enforced: win.enforced,
+        startsAtMs: win.startsAtMs,
+        endsAtMs: win.endsAtMs,
+        msUntilStart: win.msUntilStart,
+        msUntilEnd: win.msUntilEnd
+      },
       seb: {
         required: sebState.required,
         verified: sebState.verified,
@@ -1155,6 +1188,9 @@ R('POST', '/api/contests/:cid/enter', c => {
   const ct = getContest(c.p.cid);
   if (ct.status === 'archived') bad(403, 'This contest is archived');
   requireContestSeb(c.req, c.res, c.u, ct, 'enter');
+  const win = getContestWindowState(ct, now());
+  if (win.beforeStart) bad(403, `This examination has not started yet. Scheduled start: ${win.startsLabel} (opens in ${formatWaitDuration(win.msUntilStart)}).`);
+  if (win.afterEnd) bad(403, `This examination ended at ${win.endsLabel}. Entry is closed.`);
   const a = sync(getAttempt(c.u.id, ct.id), ct);
   if (a && a.status === 'done') bad(403, 'You have already finished this contest');
   if (!a) tx(() => {
