@@ -426,6 +426,8 @@ async function seed() {
     ['Asam Nishith Reddy', 'asamsai.cs24@bmsce.ac.in', initStuPw, 'student', 0],
     ['Nanga Rithya', 'nangarithya.cs24@bmsce.ac.in', initStuPw, 'student', 0],
     ['Dhanush', 'dhanush.cs24@bmsce.ac.in', initStuPw, 'student', 0],
+    ['Sreemanth Reddy', 'sreemanth.cs24@bmsce.ac.in', initStuPw, 'student', 0],
+    ['Nandita Rajolli', 'nanditarajolli.cs24@bmsce.ac.in', initStuPw, 'student', 0],
     ['Prof. Shravya A R', 'faculty@bmsce.ac.in', facPw, 'faculty', 0],
     ['Admin BMSCE', 'admin@bmsce.ac.in', admPw, 'admin', 0]
   ];
