@@ -589,34 +589,38 @@ function getRecentActivity(userId) {
   for (const s of db.prepare(`
     SELECT s.verdict,s.passed,s.total,s.created_at,COALESCE(s.source,'contest') source,
            COALESCE(s.problem_title,p.title,s.problem_id) title,
-           COALESCE(p.level,CASE WHEN COALESCE(s.source,'contest')='practice' THEN 'Practice' ELSE 'Contest' END) level
+           COALESCE(p.level,CASE WHEN COALESCE(s.source,'contest')='practice' THEN 'Advanced' ELSE 'Contest' END) level
     FROM submissions s
     LEFT JOIN problems p ON p.contest_id=s.contest_id AND p.id=s.problem_id
     WHERE s.user_id=?
     ORDER BY s.created_at DESC LIMIT 5
   `).all(userId)) {
+    const isAc = s.verdict === 'Accepted';
     items.push({
-      kind: s.verdict === 'Accepted' ? 'score' : 'code',
-      title: `${s.verdict === 'Accepted' ? 'Solved' : 'Attempted'} "${s.title}"`,
-      subtitle: `${s.source === 'practice' ? 'Practice' : (s.level || 'Contest')} coding problem · ${s.verdict} (${s.passed}/${s.total})`,
-      scoreLabel: s.verdict === 'Accepted' ? 'Accepted' : '',
+      kind: 'code',
+      title: `${isAc ? 'Solved' : 'Attempted'} ${s.title}`,
+      subtitle: isAc
+        ? `${s.level || 'Advanced'} coding problem`
+        : `${s.level || 'Practice'} coding problem · ${s.verdict} (${s.passed}/${s.total})`,
+      scoreLabel: isAc ? 'Accepted' : '',
       at: s.created_at
     });
   }
   for (const q of db.prepare(`
-    SELECT qa.score,qa.total,qa.submitted_at,qz.title,qz.subject
+    SELECT qa.status,qa.score,qa.total,COALESCE(qa.submitted_at,qa.started_at) ts,qz.title,qz.subject
     FROM quiz_attempts qa
     JOIN quizzes qz ON qz.id=qa.quiz_id
-    WHERE qa.user_id=? AND qa.status='submitted' AND qa.submitted_at IS NOT NULL
-    ORDER BY qa.submitted_at DESC LIMIT 5
+    WHERE qa.user_id=? AND qa.status IN ('submitted','pending_review') AND COALESCE(qa.submitted_at,qa.started_at) IS NOT NULL
+    ORDER BY COALESCE(qa.submitted_at,qa.started_at) DESC LIMIT 5
   `).all(userId)) {
-    const pct = Math.round(((q.score || 0) / Math.max(1, q.total || 1)) * 100);
+    const pending = q.status === 'pending_review';
+    const pct = pending ? null : Math.round(((q.score || 0) / Math.max(1, q.total || 1)) * 100);
     items.push({
       kind: 'score',
-      title: `Completed "${q.title}"`,
-      subtitle: q.subject || 'Quiz assessment',
-      scoreLabel: `Score: ${pct}%`,
-      at: q.submitted_at
+      title: `Completed ${q.title}`,
+      subtitle: pending ? 'Awaiting results' : `Scored ${pct}%`,
+      scoreLabel: pending ? 'Awaiting results' : `Scored ${pct}%`,
+      at: q.ts
     });
   }
   for (const a of db.prepare(`

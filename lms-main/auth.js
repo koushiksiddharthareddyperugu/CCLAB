@@ -119,7 +119,7 @@ const RIGHT_PANEL=`<section class="sgr" aria-label="BMSCE LMS overview">
 <div class="sgr-fc"><span class="sgr-ic">${ico('codexml',17)}</span><div><b>Verified coding assessments</b><p>Automated evaluation across algorithms, SQL, and lab exercises.</p></div></div>
 <div class="sgr-fc"><span class="sgr-ic">${ico('grad',17)}</span><div><b>Outcome and readiness tracking</b><p>Gradebooks, CO attainment, and placement readiness analytics.</p></div></div>
 </div>
-<div class="sgr-foot"><span>© 2026 B.M.S. College of Engineering</span><span class="sgr-fl"><a href="#landing" onclick="return AUTH.nav(event,'trust')">Terms</a><a href="#landing" onclick="return AUTH.nav(event,'trust')">Privacy</a></span></div>
+<div class="sgr-foot"><span>© 2027 B.M.S. College of Engineering</span><span class="sgr-fl"><a href="#landing" onclick="return AUTH.nav(event,'trust')">Terms</a><a href="#landing" onclick="return AUTH.nav(event,'trust')">Privacy</a></span></div>
 </section>`;
 const SHELL=(active,inner)=>`<div class="sg"><div class="sgl">${inner}</div>${RIGHT_PANEL}</div>`;
 const HEAD=(title,sub)=>`<h1 class="sgh" id="auh">${title}</h1><p class="sgsub">${sub}</p><div class="aualert" id="aualert" role="alert" aria-live="assertive"></div>`;
@@ -390,7 +390,7 @@ P.landing=()=>{const au=TOK.get(),rk=AUTH.lpRole||'faculty';return`<div class="l
     <div class="lp-fcol"><h4>Platform</h4>${SECT.map(s=>`<a href="#landing" onclick="return AUTH.nav(event,'${s[0]}')">${s[1]}</a>`).join('')}</div>
     <div class="lp-fcol"><h4>Company</h4><a href="#landing" onclick="event.preventDefault();AUTH.demo()">Request a walkthrough</a><a href="#login">Sign in</a><a href="#landing" onclick="event.preventDefault();AUTH.demo()">Contact</a></div>
   </div>
-  <div class="lp-fbot"><span>© 2026 B.M.S. College of Engineering. All rights reserved.</span><span class="lp-fmake"><i></i>Built by Aishman Intelligent Systems LLP — a BMSCE-incubated company</span></div>
+  <div class="lp-fbot"><span>© 2027 B.M.S. College of Engineering. All rights reserved.</span><span class="lp-fmake"><i></i>Built by Aishman Intelligent Systems LLP — a BMSCE-incubated company</span></div>
 </footer></div>`};
 
 /* ---------- sign in ---------- */

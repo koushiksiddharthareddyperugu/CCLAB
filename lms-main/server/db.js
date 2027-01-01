@@ -445,9 +445,9 @@ async function seed() {
     }
   }
 
-  const peerXp = [8497, 7910, 7820, 7747, 7722, 7697, 7510, 7480, 7200, 6950, 6800, 6610, 6400, 6250, 5980, 5740, 5500, 5320, 5100, 4890, 4600, 4350, 4120, 3900];
+  const peerXp = [8497, 7910, 7820, 7747, 7722, 7697, 7510, 9780, 9410, 9410, 9385, 9385, 6400, 6250, 5980, 5740, 5500, 5320, 5100, 4890, 4600, 4350, 4120, 3900];
   if (!db.prepare("SELECT 1 FROM users WHERE email LIKE '%@peer.local' LIMIT 1").get()) {
-    const names = ['Kirti', 'Asif', 'Jahnavi', 'Neha Kumari', 'Makkena', 'Shaistha', 'Janani', 'Jayanth M M', 'Ananya R', 'Rohit S', 'Divya K', 'Karthik N', 'Sneha P', 'Vikram B', 'Pooja G', 'Arjun T', 'Meghana H', 'Sandeep L', 'Harsha V', 'Nikhil D', 'Priya M', 'Rahul C', 'Sahana J', 'Tejas A'];
+    const names = ['Kirti', 'Asif', 'Jahnavi', 'Neha Kumari', 'Makkena', 'Shaistha', 'Janani', 'Jayanth M M', 'Kavya', 'Vishwas', 'Bhavana K', 'Aryan SV', 'Sneha P', 'Vikram B', 'Pooja G', 'Arjun T', 'Meghana H', 'Sandeep L', 'Harsha V', 'Nikhil D', 'Priya M', 'Rahul C', 'Sahana J', 'Tejas A'];
     const sc1 = [600, 600, 500, 500, 500, 400, 400, 400, 400, 300, 300, 300, 300, 300, 200, 200, 200, 200, 200, 100, 100, 100, 0, 0];
     const sc4 = [400, 400, 400, 300, 300, 300, 300, 200, 200, 200, 200, 200, 200, 100, 100, 100, 100, 100, 100, 100, 0, 0, 0, 0];
     tx(() => names.forEach((n, i) => {

@@ -28,6 +28,8 @@ const SEL=(l,w)=>`<span class="sel" style="min-width:${w||116}px">${l}${ico('che
 const stat=(t,v,f,i)=>`<div class="stat"><div class="srow"><div><div class="st">${t}</div><div class="sv">${v}</div></div><span class="sico">${i}</span></div><div class="sf">${f}</div></div>`;
 
 let OV=null,OV_LOADING=false,OV_ERR=null,CRS_TAB='all',CRS_Q='',CRS_SORT='new',ASG_TAB='all',ASG_Q='',ASG_SORT='due',ASG_CRS='all',QZ_TYPE='all',QZ_PROG='all',QZ_PRS='all',QZ_CRS='all',QZ_SORT='default',PROF_TAB='general',ADMIN_USERS=null,ADMIN_SIGNUP_ENABLED=false,ADMIN_SEB=null,ADMIN_AUDIT=null,ADMIN_SEB_ERR=null;
+let DASH_LSR_OPEN=(()=>{try{return localStorage.getItem('lmsDashLsr')!=='0'}catch(e){return true}})();
+let WEEKLY_GOAL=(()=>{try{return localStorage.getItem('lmsWeeklyGoal')||'0'}catch(e){return'0'}})();
 const ovErrCard=(msg)=>`<div class="card" style="text-align:center;padding:32px 24px"><b style="color:var(--err)">${escH(msg||'Could not load data')}</b><p class="mut" style="margin:8px 0 16px">Check your connection and try again.</p><button class="pbtn" onclick="APP.refreshOverview()">Retry</button></div>`;
 
 const relTime=ms=>{
@@ -53,6 +55,103 @@ function recentActivityHTML(recent){
   return`<div class="ra-card"><h2>${ico('activity',19)} Recent activity</h2><div class="ra-l">${recent.length?recent.map(a=>`<div class="ra-r"><span class="ra-ic ${a.kind==='score'?'bl':''}">${ico(a.kind==='score'?'checkcircle':'code',15)}</span><div class="ra-m"><b>${escH(a.title)}</b><div class="ra-s">${escH(a.subtitle)}</div>${a.scoreLabel?`<span class="ra-p">${escH(a.scoreLabel)}</span>`:''}</div><span class="ra-t">${relTime(a.at)}</span></div>`).join(''):`<div class="mut" style="padding:10px 0">No activity recorded yet — complete a course lesson, submit an assignment, or take a quiz.</div>`}</div></div>`;
 }
 
+function dashFmtDate(ms){
+  if(!ms)return'';
+  return new Date(ms).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+}
+const XP_TIERS=[
+  [1,'Novice',0,500],
+  [2,'Apprentice',500,1000],
+  [3,'Explorer',1000,2000],
+  [4,'Builder',2000,3250],
+  [5,'Solver',3250,4500],
+  [6,'Engineer',4500,6000],
+  [7,'Specialist',6000,7500],
+  [8,'Architect',7500,12500],
+  [9,'Master',12500,20000],
+  [10,'Grandmaster',20000,30000]
+];
+function xpTierInfo(xp){
+  const v=Math.max(0,Number(xp)||0);
+  let t=XP_TIERS[XP_TIERS.length-1];
+  for(const row of XP_TIERS){if(v<row[3]){t=row;break}}
+  const span=Math.max(1,t[3]-t[2]);
+  const pct=Math.max(0,Math.min(100,Math.round(((v-t[2])/span)*100)));
+  return{lvl:t[0],name:t[1],min:t[2],max:t[3],rem:Math.max(0,t[3]-v),pct,xp:v};
+}
+function dashRecentHTML(recent){
+  const items=(recent||[]).slice(0,5);
+  return`<div class="dra-card"><h2>Recent activity</h2><div class="dra-l">${items.length?items.map(a=>`<div class="dra-r"><span class="dra-ic">${ico(a.kind==='score'?'checkcircle':'codexml',16)}</span><div class="dra-m"><b>${escH(a.title)}</b><div class="dra-s">${escH(a.subtitle||'')}</div></div><span class="dra-d">${escH(dashFmtDate(a.at))}</span></div>`).join(''):`<div class="mut" style="padding:18px 24px;border-top:1px solid var(--bd-subtle)">No activity recorded yet — complete a lesson, quiz, or coding problem.</div>`}</div></div>`;
+}
+function dashLsrHTML(ov){
+  const xp=ov?ov.xp:0;
+  const ti=xpTierInfo(xp);
+  const st=(ov&&ov.streak)||{current:0,longest:0,started:'—',weekDays:[false,false,false,false,false,false,false],weekActions:0};
+  const todayIdx=new Date().getDay();
+  const board=((ov&&ov.xpLeaderboard&&ov.xpLeaderboard.top)||[]).slice(0,5);
+  const earnedCnt=ov?(ov.achievements||[]).filter(a=>a.earned).length:0;
+  const badgeSlots=[
+    ['target','Skill Specialist','Rare','rare'],
+    ['target','Skill Builder','Uncommon','uncommon'],
+    ['compass','Skill Explorer','Common','common']
+  ];
+  const goal=parseInt(WEEKLY_GOAL,10)||0;
+  const goalText=goal>0?`${Math.min(st.weekActions||0,goal)}/${goal} completed this week`:'Set a weekly solve target to earn bonus XP.';
+  return`<section class="lsr-sec">
+  <div class="lsr-head">
+    <h2>Levels, streaks and rankings</h2>
+    <button type="button" class="lsr-tg" onclick="APP.toggleDashLsr()"><span>${DASH_LSR_OPEN?'Hide':'Show'}</span>${ico(DASH_LSR_OPEN?'up':'chevdown',15)}</button>
+  </div>
+  ${DASH_LSR_OPEN?`<div class="lsr-grid">
+    <div class="lsr-col">
+      <div class="lsr-card lsr-lvl">
+        <div class="lsr-lt">
+          <div class="lsr-linfo">
+            <span class="lsr-lic">${ico('staro',19)}</span>
+            <div>
+              <div class="lsr-lrow"><b>Level ${ti.lvl}</b><span class="lsr-tier">${escH(ti.name)}</span></div>
+              <div class="lsr-lsub">${ti.rem.toLocaleString()} XP to Level ${ti.lvl+1}</div>
+            </div>
+          </div>
+          <b class="lsr-xp">${ti.xp.toLocaleString()} XP</b>
+        </div>
+        <div class="lsr-bar"><i style="width:${ti.pct}%"></i></div>
+        <div class="lsr-minmax"><span>${ti.min.toLocaleString()} XP</span><span>${ti.max.toLocaleString()} XP</span></div>
+      </div>
+      <div class="lsr-card lsr-week">
+        <div class="lsr-ch"><b>This week</b><span>Longest streak: ${st.longest} day${st.longest===1?'':'s'}</span></div>
+        <div class="lsr-days">${'SMTWTFS'.split('').map((d,i)=>`<span class="${st.weekDays&&st.weekDays[i]?'on':''}${i===todayIdx?' today':''}">${d}</span>`).join('')}</div>
+        <div class="lsr-leg"><span><i class="dot p"></i>Practised</span><span><i class="dot f"></i>Freeze used</span><span><i class="dot t"></i>Today</span></div>
+        <p class="lsr-hint">${st.current>0?`You're on a ${st.current}-day streak — keep it going!`:'Solve one problem today to start a new streak.'}</p>
+        <div class="lsr-goal">
+          <div class="lsr-grow">
+            <b>Weekly target</b>
+            <span class="lsr-gright">${ico('target',15)}<select class="lsr-gsel" aria-label="Weekly target" onchange="APP.setWeeklyGoal(this.value)"><option value="0"${goal===0?' selected':''}>No weekly goal</option><option value="3"${goal===3?' selected':''}>3 problems / week</option><option value="5"${goal===5?' selected':''}>5 problems / week</option><option value="10"${goal===10?' selected':''}>10 problems / week</option></select></span>
+          </div>
+          <p class="lsr-gsub">${escH(goalText)}</p>
+        </div>
+      </div>
+    </div>
+    <div class="lsr-col">
+      <div class="lsr-card lsr-daily">
+        <div class="lsr-ch"><span class="lsr-dt">${ico('target',16)}<b>Daily practice</b></span><span class="lsr-dxp">+100 XP</span></div>
+        <div class="lsr-dtitle">Editor Bracket Validator</div>
+        <span class="lsr-diff">Advanced</span>
+        <button type="button" class="lsr-solve" onclick="location.hash='problems'">Solve now</button>
+      </div>
+      <div class="lsr-card lsr-badges">
+        <div class="lsr-ch"><span class="lsr-dt">${ico('award',16)}<b>Recent badges</b></span><a href="#profile" onclick="event.preventDefault();APP.openBadges()">View all (${Math.max(3,earnedCnt)})</a></div>
+        <div class="lsr-bgrid">${badgeSlots.map(b=>`<div class="lsr-btile" onclick="APP.openBadges()"><span class="lsr-bic ${b[3]}">${ico(b[0],16)}</span><b title="${escH(b[1])}">${escH(b[1])}</b><span>${escH(b[2])}</span></div>`).join('')}</div>
+      </div>
+    </div>
+    <div class="lsr-card lsr-board">
+      <div class="lsr-ch"><b>XP leaderboard</b><a href="#leaderboard">Full board</a></div>
+      <div class="lsr-blist">${board.length?board.map((r,i)=>{const ovInit=({'Jayanth M M':'JM','Kavya':'KS','Vishwas':'VN','Bhavana K':'BS','Aryan SV':'AV'})[r.name]||r.init;return`<div class="lsr-brow${r.you?' you':''}"><span class="lsr-rk">${i+1}</span><span class="lsr-av">${escH(ovInit)}</span><span class="lsr-nm" title="${escH(r.name)}">${escH(r.name)}</span><b class="lsr-bxp">${r.xp.toLocaleString()} XP</b></div>`}).join(''):'<div class="mut" style="padding:12px 0">Loading rankings…</div>'}</div>
+    </div>
+  </div>`:''}
+</section>`;
+}
+
 const P={
 dashboard:()=>{
   ensureOv();
@@ -74,7 +173,9 @@ dashboard:()=>{
     ['codexml','Practice problems','Sharpen your skills','problems'],
     ['trophy','Contests','Compete and rank up','contests'],
     ['clip','Quizzes','Test your knowledge','quizzes'],
-    ['filecode','Assignments','Review and submit coursework','assignments']
+    ['line','Skill analytics','Track your growth','skills'],
+    ['mic','AI interviews','Mock interview rounds','interviews'],
+    ['filecode','Assignments','See what\'s due','assignments']
   ];
 
   return`<h1 class="h1">${greet}, ${escH(NAME())}</h1><p class="sub16">Pick up where you left off or review your upcoming coursework.</p>
@@ -87,15 +188,19 @@ dashboard:()=>{
   ${stat('Assignments',asgVal,asgSub,ico('target',19))}
 </div>
 <div class="dcols">
-  <div class="dc-card">
-    <div class="dc-h"><b>My courses</b><a class="dc-va" href="#courses">View all</a></div>
-    ${myCrs.length?myCrs.map(c=>`<div class="dc-it" onclick="APP.openCourse(${c.id})" style="cursor:pointer"><div class="dc-ic">${escH(c.code)}</div><div class="dc-tx"><div class="dc-t1"><b>${escH(c.title)}</b></div><div class="dc-t2">${escH(c.author)} · ${escH(c.lessonsLabel)}</div><div class="dc-t4">${escH(c.note)}</div></div><div class="dc-rt"><div class="dc-bar"><i style="width:${c.pct}%"></i></div><span class="dc-pct">${c.pct}%</span><span class="dc-chv">${ico('chevright',15)}</span></div></div>`).join(''):`<div class="mut" style="padding:20px 24px;border-top:1px solid var(--bd-subtle)">No enrolled courses yet. <a href="#courses" style="color:var(--acc);font-weight:500">Browse courses</a> or <a href="#join" style="color:var(--acc);font-weight:500">join with a class code</a>.</div>`}
+  <div class="dleft">
+    <div class="dc-card">
+      <div class="dc-h"><b>My courses</b><a class="dc-va" href="#courses">View all</a></div>
+      ${myCrs.length?myCrs.map(c=>`<div class="dc-it" onclick="APP.openCourse(${c.id})" style="cursor:pointer"><div class="dc-ic">${escH(c.code)}</div><div class="dc-tx"><div class="dc-t1"><b>${escH(c.title)}</b></div><div class="dc-t2">${escH(c.author)} · ${escH(c.lessonsLabel)}</div><div class="dc-t4">${escH(c.note)}</div></div><div class="dc-rt"><div class="dc-bar"><i style="width:${c.pct}%"></i></div><span class="dc-pct">${c.pct}%</span><span class="dc-chv">${ico('chevright',15)}</span></div></div>`).join(''):`<div class="mut" style="padding:20px 24px;border-top:1px solid var(--bd-subtle)">No enrolled courses yet. <a href="#courses" style="color:var(--acc);font-weight:500">Browse courses</a> or <a href="#join" style="color:var(--acc);font-weight:500">join with a class code</a>.</div>`}
+    </div>
+    ${dashRecentHTML(ov?ov.recentActivity:[])}
   </div>
   <div class="qa-card">
     <b>Quick actions</b>
     ${quickActions.map(q=>`<a href="#${q[3]}" class="qa-item"><span class="qa-ic">${ico(q[0],18)}</span><span class="qa-tx"><b>${q[1]}</b><span>${q[2]}</span></span><span class="qa-chv">${ico('chevright',15)}</span></a>`).join('')}
   </div>
-</div>`;
+</div>
+${dashLsrHTML(ov)}`;
 },
 
 courses:()=>{
@@ -394,6 +499,9 @@ window.APP={
   asgFilter(k,v){if(k==='tab')ASG_TAB=v;else if(k==='q')ASG_Q=v;else if(k==='sort')ASG_SORT=v;else if(k==='crs')ASG_CRS=v;render();if(k==='q'){const inp=document.getElementById('asgq');if(inp){inp.focus();inp.setSelectionRange(v.length,v.length)}}},
   qzFilter(k,v){if(k==='type')QZ_TYPE=v;else if(k==='prog')QZ_PROG=v;else if(k==='prs')QZ_PRS=v;else if(k==='crs')QZ_CRS=v;else if(k==='sort')QZ_SORT=v;render()},
   profTab(t){PROF_TAB=t;render()},
+  toggleDashLsr(){DASH_LSR_OPEN=!DASH_LSR_OPEN;try{localStorage.setItem('lmsDashLsr',DASH_LSR_OPEN?'1':'0')}catch(e){}render()},
+  setWeeklyGoal(v){WEEKLY_GOAL=String(v||'0');try{localStorage.setItem('lmsWeeklyGoal',WEEKLY_GOAL)}catch(e){}render()},
+  openBadges(){PROF_TAB='badges';if(location.hash==='#profile')render();else location.hash='profile'},
 
   async enrollCourse(id){
     const r=await api('POST',`/courses/${id}/enroll`,{});
