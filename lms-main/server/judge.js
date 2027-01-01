@@ -18,10 +18,42 @@ const SAFE_ENV = {
 const CMD = {};
 const PYWRAP = "import sys\ntry:\n import resource;resource.setrlimit(resource.RLIMIT_AS,(805306368,805306368))\nexcept Exception:\n pass\nimport runpy\nrunpy.run_path('main.py',run_name='__main__')";
 
+function winGlob(parent, prefix, rel) {
+  if (!WIN || !parent) return [];
+  try {
+    return fs.readdirSync(parent)
+      .filter(n => n.toLowerCase().startsWith(prefix.toLowerCase()))
+      .sort().reverse()
+      .map(n => path.join(parent, n, rel));
+  } catch (e) { return []; }
+}
+
+function existing(paths) {
+  if (!WIN) return [];
+  const out = [];
+  for (const p of paths) {
+    try { if (p && fs.existsSync(p)) out.push(p); } catch (e) {}
+  }
+  return out;
+}
+
+function withPathDirs(dirs) {
+  const valid = (dirs || []).filter(Boolean);
+  if (!valid.length) return SAFE_ENV;
+  const cur = SAFE_ENV.PATH || '';
+  return Object.assign({}, SAFE_ENV, {
+    PATH: valid.join(path.delimiter) + (cur ? path.delimiter + cur : '')
+  });
+}
+
+function cmdDir(cmd) {
+  return cmd && path.isAbsolute(cmd) ? [path.dirname(cmd)] : [];
+}
+
 function probe(cands, args, match) {
   for (const c of cands) {
     try {
-      const r = spawnSync(c, args, { timeout: 2000, encoding: 'utf8', windowsHide: true });
+      const r = spawnSync(c, args, { timeout: 2000, encoding: 'utf8', windowsHide: true, env: withPathDirs(cmdDir(c)) });
       const o = (r.stdout || '') + (r.stderr || '');
       if (!r.error && r.status === 0 && (!match || match.test(o))) return c;
     } catch (e) {}
@@ -30,18 +62,48 @@ function probe(cands, args, match) {
 }
 
 function detect() {
-  CMD.java = probe(['java'], ['-version']);
-  CMD.javac = probe(['javac'], ['-version']);
+  const javaFallback = existing([
+    ...winGlob(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Eclipse Adoptium'), 'jdk-', path.join('bin', 'java.exe')),
+    ...winGlob(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Java'), 'jdk', path.join('bin', 'java.exe')),
+    ...winGlob(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft'), 'jdk-', path.join('bin', 'java.exe'))
+  ]);
+  const javacFallback = existing([
+    ...winGlob(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Eclipse Adoptium'), 'jdk-', path.join('bin', 'javac.exe')),
+    ...winGlob(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Java'), 'jdk', path.join('bin', 'javac.exe')),
+    ...winGlob(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft'), 'jdk-', path.join('bin', 'javac.exe'))
+  ]);
+  const pyFallback = existing([
+    'C:\\msys64\\mingw64\\bin\\python3.exe',
+    'C:\\msys64\\ucrt64\\bin\\python3.exe',
+    'C:\\msys64\\clang64\\bin\\python3.exe',
+    ...winGlob(path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Python'), 'Python3', 'python.exe'),
+    ...winGlob(process.env.ProgramFiles || 'C:\\Program Files', 'Python3', 'python.exe'),
+    ...winGlob('C:\\', 'Python3', 'python.exe')
+  ]);
+  const gccFallback = existing([
+    'C:\\MinGW\\bin\\gcc.exe',
+    'C:\\msys64\\mingw64\\bin\\gcc.exe',
+    'C:\\msys64\\ucrt64\\bin\\gcc.exe',
+    'C:\\msys64\\clang64\\bin\\gcc.exe'
+  ]);
+  const gppFallback = existing([
+    'C:\\MinGW\\bin\\g++.exe',
+    'C:\\msys64\\mingw64\\bin\\g++.exe',
+    'C:\\msys64\\ucrt64\\bin\\g++.exe',
+    'C:\\msys64\\clang64\\bin\\g++.exe'
+  ]);
+  CMD.java = probe(['java', ...javaFallback], ['-version']);
+  CMD.javac = probe(['javac', ...javacFallback], ['-version']);
   CMD.javacViaJava = false;
   if (!CMD.javac && CMD.java) {
     try {
-      const r = spawnSync(CMD.java, ['--list-modules'], { timeout: 8000, encoding: 'utf8', windowsHide: true });
+      const r = spawnSync(CMD.java, ['--list-modules'], { timeout: 8000, encoding: 'utf8', windowsHide: true, env: withPathDirs(cmdDir(CMD.java)) });
       if (/jdk\.compiler/.test(r.stdout || '')) CMD.javacViaJava = true;
     } catch (e) {}
   }
-  CMD.python = probe(['python3', 'python', 'py'], ['--version'], /Python 3/);
-  CMD.gcc = probe(['gcc'], ['--version']);
-  CMD.gpp = probe(['g++'], ['--version']);
+  CMD.python = probe(['python3', 'python', 'py', ...pyFallback], ['--version'], /Python 3/);
+  CMD.gcc = probe(['gcc', ...gccFallback], ['--version']);
+  CMD.gpp = probe(['g++', ...gppFallback], ['--version']);
   CMD.node = process.execPath || probe(['node'], ['--version']);
   CMD.go = probe(['go'], ['version']);
   CMD.rust = probe(['rustc'], ['--version']);
@@ -78,7 +140,7 @@ const MISSING = {
   POSTGRESQL: 'PostgreSQL sandbox execution is not enabled on this server'
 };
 
-function runProc(cmd, args, { cwd, input = '', timeoutMs, dropPriv = false }) {
+function runProc(cmd, args, { cwd, input = '', timeoutMs, dropPriv = false, extraDirs = [] }) {
   return new Promise(res => {
     const out = [], err = [];
     let oL = 0, eL = 0, timedOut = false, over = false, done = false, p;
@@ -100,7 +162,7 @@ function runProc(cmd, args, { cwd, input = '', timeoutMs, dropPriv = false }) {
       setTimeout(() => finish({ code: null, signal: 'SIGKILL' }), 1500);
     };
     const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
-    const spawnOpts = { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: SAFE_ENV, shell: false };
+    const spawnOpts = { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: withPathDirs(extraDirs), shell: false };
     if (dropPriv && DROP_UID !== null) { spawnOpts.uid = DROP_UID; spawnOpts.gid = DROP_UID; }
     try {
       p = spawn(cmd, args, spawnOpts);
@@ -159,7 +221,7 @@ async function judge({ lang, code, tests, timeLimitMs = 2000, keepOut = false, k
   let dir;
   try {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bmsce-judge-'));
-    let file, compile = null, runCmd, runArgs, tl = timeLimitMs;
+    let file, compile = null, runCmd, runArgs, tl = timeLimitMs, extraDirs = [];
     if (lang === 'JAVA') {
       const m = /public\s+(?:final\s+|abstract\s+)*class\s+([A-Za-z_]\w*)/.exec(code), cls = m ? m[1] : 'Main';
       file = cls + '.java';
@@ -169,11 +231,13 @@ async function judge({ lang, code, tests, timeLimitMs = 2000, keepOut = false, k
         : [CMD.java, ['-m', 'jdk.compiler/com.sun.tools.javac.Main', '-encoding', 'UTF-8', '-nowarn', file]];
       runCmd = CMD.java;
       runArgs = ['-Xmx256m', '-Xss64m', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', cls];
+      extraDirs = [...cmdDir(CMD.java), ...cmdDir(CMD.javac)];
     } else if (lang === 'PYTHON') {
       file = 'main.py';
       tl = Math.max(timeLimitMs * 2, 4000);
       runCmd = CMD.python;
       runArgs = WIN ? ['main.py'] : ['-c', PYWRAP];
+      extraDirs = cmdDir(CMD.python);
     } else if (lang === 'JAVASCRIPT') {
       file = 'main.js';
       tl = Math.max(timeLimitMs * 2, 4000);
@@ -185,16 +249,19 @@ async function judge({ lang, code, tests, timeLimitMs = 2000, keepOut = false, k
       compile = [CMD.go, ['build', '-o', ex, file]];
       runCmd = ex;
       runArgs = [];
+      extraDirs = cmdDir(CMD.go);
     } else if (lang === 'RUST') {
       const ex = path.join(dir, WIN ? 'main.exe' : 'main');
       file = 'main.rs';
       compile = [CMD.rust, ['-O', '-o', ex, file]];
       runCmd = ex;
       runArgs = [];
+      extraDirs = cmdDir(CMD.rust);
     } else {
       const ex = path.join(dir, WIN ? 'main.exe' : 'main');
       file = lang === 'C' ? 'main.c' : 'main.cpp';
       compile = lang === 'C' ? [CMD.gcc, ['-O2', '-o', ex, file, '-lm']] : [CMD.gpp, ['-O2', '-std=c++17', '-o', ex, file]];
+      extraDirs = cmdDir(lang === 'C' ? CMD.gcc : CMD.gpp);
       if (WIN) { runCmd = ex; runArgs = []; }
       else { runCmd = '/bin/sh'; runArgs = ['-c', 'ulimit -v 786432 2>/dev/null; exec "$0"', ex]; }
     }
@@ -203,7 +270,7 @@ async function judge({ lang, code, tests, timeLimitMs = 2000, keepOut = false, k
       try { fs.chmodSync(dir, 0o755); fs.chmodSync(path.join(dir, file), 0o644); } catch (e) {}
     }
     if (compile) {
-      const c = await runProc(compile[0], compile[1], { cwd: dir, timeoutMs: LIM.compileMs });
+      const c = await runProc(compile[0], compile[1], { cwd: dir, timeoutMs: LIM.compileMs, extraDirs });
       if (c.error === 'not-installed') return { status: 'SYSTEM', system: MISSING[lang] };
       if (c.timedOut) return { status: 'CE', compileError: 'Compilation timed out.' };
       if (c.code !== 0) return { status: 'CE', compileError: clean(c.stderr || c.stdout || c.error || 'Compilation failed', dir + path.sep) || 'Compilation failed' };
@@ -220,7 +287,7 @@ async function judge({ lang, code, tests, timeLimitMs = 2000, keepOut = false, k
         res.push({ v: 'TLE', ms: 0, msg: 'Judge time budget exceeded' });
         continue;
       }
-      const r = await runProc(runCmd, runArgs, { cwd: dir, input: t.input, timeoutMs: tl, dropPriv: true });
+      const r = await runProc(runCmd, runArgs, { cwd: dir, input: t.input, timeoutMs: tl, dropPriv: true, extraDirs });
       if (r.error === 'not-installed') return { status: 'SYSTEM', system: MISSING[lang] };
       if (r.timedOut) { tles++; res.push({ v: 'TLE', ms: r.ms, msg: 'Time limit exceeded' }); }
       else if (r.over) res.push({ v: 'OLE', ms: r.ms, msg: 'Output limit exceeded' });

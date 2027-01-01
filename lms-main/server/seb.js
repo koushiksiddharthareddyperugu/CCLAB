@@ -169,7 +169,7 @@ function computeConfigKey(startUrl, settings = {}) {
 
 function sebPlistXml(startUrl, settings = {}) {
   const dict = buildPlistDict(startUrl, settings);
-  const escXml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const escXml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
   const keys = Object.keys(dict).sort(sebKeyCompare);
   const body = keys.map(k => {
     const v = dict[k];

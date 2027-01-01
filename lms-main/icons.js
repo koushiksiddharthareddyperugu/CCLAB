@@ -81,3 +81,4 @@ eyeoff:'<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.
 maximize:'<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>'
 };
 const ico=(n,s=20)=>`<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]||''}</svg>`;
+const brandIco=(s=20)=>`<svg class="ic" width="${s}" height="${s}" viewBox="0 0 34 34" fill="none" aria-hidden="true"><path d="M22.2 12.2a7.1 7.1 0 1 0 0 9.6" stroke="#FFFFFF" stroke-width="5.2" stroke-linecap="round"/></svg>`;

@@ -587,16 +587,18 @@ function getXpLeaderboard(userId) {
 function getRecentActivity(userId) {
   const items = [];
   for (const s of db.prepare(`
-    SELECT s.verdict,s.passed,s.total,s.created_at,p.title,p.level
+    SELECT s.verdict,s.passed,s.total,s.created_at,COALESCE(s.source,'contest') source,
+           COALESCE(s.problem_title,p.title,s.problem_id) title,
+           COALESCE(p.level,CASE WHEN COALESCE(s.source,'contest')='practice' THEN 'Practice' ELSE 'Contest' END) level
     FROM submissions s
-    JOIN problems p ON p.contest_id=s.contest_id AND p.id=s.problem_id
+    LEFT JOIN problems p ON p.contest_id=s.contest_id AND p.id=s.problem_id
     WHERE s.user_id=?
     ORDER BY s.created_at DESC LIMIT 5
   `).all(userId)) {
     items.push({
       kind: s.verdict === 'Accepted' ? 'score' : 'code',
       title: `${s.verdict === 'Accepted' ? 'Solved' : 'Attempted'} "${s.title}"`,
-      subtitle: `${s.level || 'Contest'} coding problem · ${s.verdict} (${s.passed}/${s.total})`,
+      subtitle: `${s.source === 'practice' ? 'Practice' : (s.level || 'Contest')} coding problem · ${s.verdict} (${s.passed}/${s.total})`,
       scoreLabel: s.verdict === 'Accepted' ? 'Accepted' : '',
       at: s.created_at
     });
@@ -649,6 +651,24 @@ function getRecentActivity(userId) {
       at: l.completed_at
     });
   }
+  for (const a of db.prepare(`
+    SELECT a.contest_id,a.status,a.started_at,a.finished_at,a.score_override,c.title
+    FROM attempts a
+    JOIN contests c ON c.id=a.contest_id
+    WHERE a.user_id=?
+    ORDER BY COALESCE(a.finished_at,a.started_at) DESC LIMIT 5
+  `).all(userId)) {
+    const sc = a.score_override != null
+      ? a.score_override
+      : 100 * db.prepare("SELECT COUNT(DISTINCT problem_id) n FROM submissions WHERE user_id=? AND contest_id=? AND verdict='Accepted'").get(userId, a.contest_id).n;
+    items.push({
+      kind: a.status === 'done' ? 'score' : 'code',
+      title: `${a.status === 'done' ? 'Completed' : 'Participated in'} "${a.title}"`,
+      subtitle: `Coding contest · ${a.status === 'done' ? 'Finished' : 'Live attempt'}`,
+      scoreLabel: a.status === 'done' ? `Score: ${sc}` : 'In progress',
+      at: a.finished_at || a.started_at || Date.now()
+    });
+  }
   items.sort((a, b) => b.at - a.at);
   return items.slice(0, 8);
 }
@@ -663,9 +683,28 @@ function getOverview(user) {
   const notifs = listNotifications(user.id);
   const xpBoard = getXpLeaderboard(user.id);
   const recentActivity = getRecentActivity(user.id);
+  const contestHistory = db.prepare(`
+    SELECT a.contest_id,a.status,a.started_at,a.finished_at,a.score_override,c.title
+    FROM attempts a
+    JOIN contests c ON c.id=a.contest_id
+    WHERE a.user_id=?
+    ORDER BY COALESCE(a.finished_at,a.started_at) DESC
+  `).all(user.id).map(a => ({
+    contestId: a.contest_id,
+    title: a.title,
+    status: a.status,
+    startedAt: a.started_at || null,
+    finishedAt: a.finished_at || null,
+    score: a.score_override != null
+      ? a.score_override
+      : 100 * db.prepare("SELECT COUNT(DISTINCT problem_id) n FROM submissions WHERE user_id=? AND contest_id=? AND verdict='Accepted'").get(user.id, a.contest_id).n
+  }));
   const subStats = db.prepare(`
     SELECT COUNT(*) total,
-           COUNT(DISTINCT CASE WHEN verdict='Accepted' THEN contest_id||':'||problem_id END) solved
+           COUNT(DISTINCT CASE WHEN verdict='Accepted' THEN
+             CASE WHEN COALESCE(source,'contest')='practice' THEN 'practice:'||COALESCE(problem_title,problem_id)
+                  ELSE contest_id||':'||problem_id END
+           END) solved
     FROM submissions WHERE user_id=?
   `).get(user.id);
   const topLangRow = db.prepare('SELECT language,COUNT(*) n FROM submissions WHERE user_id=? GROUP BY language ORDER BY n DESC LIMIT 1').get(user.id);
@@ -696,8 +735,10 @@ function getOverview(user) {
     codingSummary: {
       totalSubmissions: subStats.total || 0,
       problemsSolved: subStats.solved || 0,
+      contestsParticipated: contestHistory.length,
       topLanguage: topLangRow ? topLangRow.language : '—'
     },
+    contestHistory,
     achievements,
     unreadCount: notifs.unreadCount,
     notifications: notifs.notifications,

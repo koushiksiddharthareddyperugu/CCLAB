@@ -3,7 +3,7 @@
 const LAB={tab:'Tab switch',blur:'Window blur',paste:'Paste attempt',fs:'Fullscreen exit',rightclick:'Right click'};
 let CID='cie3-ak',ST=null,ERR=null,LST=null,LB=null,SUBS=null,tab='ov',showAct=false,TI=null,loaded='',deadline=0;
 let C_TAB='all',C_Q='',C_STATUS='all',C_SORT='newest';
-let S_SRC='all',S_VER='all',S_LANG='all';
+let S_SRC='all',S_VER='all',S_LANG='all',S_PAGE=1,S_SIZE=25;
 
 const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const DK=()=>{try{return'lmsDrafts:'+JSON.parse(localStorage.getItem('lmsUser')).email}catch(e){return'lmsDrafts:'}};
@@ -69,15 +69,11 @@ const CTX=window.CTX={
 
 async function verifySebSession(id=CID,quiet=false,kind='contest'){
   let payload={pageUrl:location.href.split('#')[0]};
-  if(window.SafeExamBrowser&&window.SafeExamBrowser.security&&typeof window.SafeExamBrowser.security.updateKeys==='function'){
-    await new Promise(resolve=>{
-      let done=false;const t=setTimeout(()=>{if(!done){done=true;resolve()}},800);
-      try{
-        window.SafeExamBrowser.security.updateKeys((ck,bek)=>{
-          if(!done){done=true;clearTimeout(t);window.SEB_JS_PROOF={ck:ck||'',bek:bek||'',url:location.href.split('#')[0]};payload={configKeyHash:ck||'',browserExamKeyHash:bek||'',pageUrl:location.href.split('#')[0]};resolve()}
-        });
-      }catch(e){clearTimeout(t);resolve()}
-    });
+  if(window.ensureSebJsKeys){
+    const proof=await window.ensureSebJsKeys({force:true,timeoutMs:1200});
+    if(proof){
+      payload={configKeyHash:proof.ck||'',browserExamKeyHash:proof.bek||'',pageUrl:proof.url||payload.pageUrl};
+    }
   }
   const ep=kind==='quiz'?`/quizzes/${encodeURIComponent(id)}/seb-verify`:`/contests/${encodeURIComponent(id)}/seb-verify`;
   const r=await api('POST',ep,payload);
@@ -109,10 +105,12 @@ async function loadLB(cid=CID){CID=cid;const r=await api('GET',`/contests/${CID}
 async function loadSubs(){const r=await api('GET','/submissions');if(r.ok){SUBS=r.data;ERR=null}else ERR=r.data.error;render()}
 
 const CT=window.CT={toast,isSeb,sebModal,verifySebSession,
-  clear(){ST=LST=LB=SUBS=null;ERR=null;loaded='';clearInterval(TI);window.Quiz&&Quiz.forget&&Quiz.forget();window.Arena&&Arena.forget&&Arena.forget()},
+  clear(){ST=LST=LB=SUBS=null;ERR=null;loaded='';clearInterval(TI);window.resetSebJsKeys&&window.resetSebJsKeys();window.Quiz&&Quiz.clearAll?Quiz.clearAll():(window.Quiz&&Quiz.forget&&Quiz.forget());window.Arena&&Arena.forget&&Arena.forget()},
   retry(){ERR=null;loaded='';render()},
   setFilter(k,v){if(k==='tab')C_TAB=v;else if(k==='q')C_Q=v;else if(k==='status')C_STATUS=v;else if(k==='sort')C_SORT=v;render();if(k==='q'){const i=document.getElementById('cq');if(i){i.focus();i.setSelectionRange(v.length,v.length)}}},
-  setSubFilter(k,v){if(k==='src')S_SRC=v;else if(k==='ver')S_VER=v;else if(k==='lang')S_LANG=v;render()},
+  setSubFilter(k,v){if(k==='src')S_SRC=v;else if(k==='ver')S_VER=v;else if(k==='lang')S_LANG=v;S_PAGE=1;render()},
+  setSubPage(p){S_PAGE=Math.max(1,p);render()},
+  setSubSize(sz){S_SIZE=Math.max(10,+sz||25);S_PAGE=1;render()},
   async enter(cid=CID){
     CID=cid;
     if((!ST||ST.contest.id!==cid)&&window.SafeExamBrowser){await verifySebSession(cid,true)}
@@ -140,7 +138,6 @@ const CT=window.CT={toast,isSeb,sebModal,verifySebSession,
     location.hash=`contest/${CID}/arena`;
   },
   async finish(auto){
-    if(!auto&&!confirm('End the test? You will not be able to re-enter the arena.'))return;
     const r=await api('POST',`/contests/${CID}/finish`,{});
     try{document.fullscreenElement&&document.exitFullscreen()}catch(e){}
     if(r.ok)ST=r.data;
@@ -151,7 +148,6 @@ const CT=window.CT={toast,isSeb,sebModal,verifySebSession,
     render();
   },
   async reset(){
-    if(!confirm('Reset your attempt? (demo only — deletes your submissions for this contest)'))return;
     const r=await api('POST',`/contests/${CID}/reset`,{});
     if(r.ok){ST=r.data;tab='ov';window.Quiz&&Quiz.clearContest&&Quiz.clearContest(CID);window.Quiz&&Quiz.forget&&Quiz.forget();window.Arena&&Arena.forget&&Arena.forget();toast('Attempt reset');render()}
     else toast(r.data.error);
@@ -197,7 +193,7 @@ P.contests=()=>{
   const isAdm=(typeof ROLE==='function'&&ROLE()==='admin');
   const H=`<div class="row" style="align-items:flex-start;flex-wrap:wrap;gap:12px"><div><h1 class="ph">Contests</h1><p class="ps">Compete in coding contests in real-time with leaderboards</p></div>${isAdm?`<button class="btn2" style="width:auto;padding:8px 16px" onclick="APP.openAdminSeb()">${ico('shield',15)} SEB Policy &amp; Audit Logs</button>`:''}</div>`;
   if(!LST)return H+loading();
-  const orderMap={'see3-ak-jan2027':8,'see3-lv-jan2027':7,'cie3-lv-jan2027':6,'cie3-ak':5,'cie3-lv':4,'cie2':3,'cie1':2,'dummy':1};
+  const orderMap={'see3-lv-jan2027':5,'cie3-lv':4,'cie2':3,'cie1':2,'dummy':1};
   let list=LST.filter(c=>{
     const st=c.status;
     if(C_TAB==='live'&&st!=='live')return false;
@@ -216,12 +212,9 @@ P.contests=()=>{
 <div class="frow">${ico('sliders',16)}<select class="sel" style="width:120px" onchange="CT.setFilter('status',this.value)"><option value="all" ${C_STATUS==='all'?'selected':''}>Status: All</option><option value="live" ${C_STATUS==='live'?'selected':''}>Live</option><option value="upcoming" ${C_STATUS==='upcoming'?'selected':''}>Upcoming</option><option value="ended" ${C_STATUS==='ended'?'selected':''}>Ended</option><option value="archived" ${C_STATUS==='archived'?'selected':''}>Archived</option></select>${SEL('Type')}${SEL('Access')}${SEL('My Contests')}</div>
 <div class="cgrid">${list.length?list.map(c=>{
     const info=c.info||{};
-    const sebReq=!!(c.seb&&c.seb.required);
-    const procMode=String(info.proctoring||'BASIC').toUpperCase();
-    let tags=(info.tags||['Course','Proctored','ICPC']).filter(t=>t!=='SEB Required'&&(procMode!=='NONE'||t!=='Proctored'));
-    if(sebReq)tags=[...tags,'SEB Required'];
+    const tags=Array.isArray(info.tags)?info.tags:['Course','Proctored'];
     const chipIcon=t=>t==='Course'?ico('lock',12):t==='Proctored'?ico('shield',12):t==='SEB Required'?ico('shieldcheck',12):t==='Code'?ico('code',12):'';
-    const dtLabel=info.schedule&&info.schedule.enforceWindow&&info.schedule.ends?`${info.dateLabel} – ${info.schedule.ends.replace(/^.*,\s*/,'')} IST`:`${info.dateLabel||'19 Dec 2026, 09:00 am'} IST`;
+    const dtLabel=info.cardDate||(info.schedule&&info.schedule.enforceWindow&&info.schedule.ends?`${info.dateLabel} – ${info.schedule.ends.replace(/^.*,\s*/,'')} IST`:`${info.dateLabel||'19 Dec 2026, 09:00 am'}`);
     return`<div class="ccard"><div class="cc-t"><b title="${esc(c.title)}">${esc(c.title)}</b><span class="cc-c ${c.status==='live'?'live':''}">${chipFor(c.status)}</span></div><p class="cc-s">${esc(info.subtitle||'Competitive · Competitive Coding')}</p><p class="cc-d">${esc(info.description||c.title)}</p><div class="cc-st"><span>${ico('users',16)}${c.participants}</span><span>${ico('trophy',16)}${c.problems} problems</span><span>${ico('clock',16)}${dur(c.durationMs)}</span></div><div class="cc-ch">${tags.map(t=>`<span class="${t==='Proctored'?'proc-chip':t==='SEB Required'?'seb-chip':''}">${chipIcon(t)}${esc(t)}</span>`).join('')}</div><div class="cc-dt">${ico('calendar',12)}${esc(dtLabel)}</div><a class="cc-b" href="#contest/${c.id}">View Details</a></div>`;
   }).join(''):'<div class="card mut" style="grid-column:1/-1;text-align:center">No contests match your filters.</div>'}</div>`;
 };
@@ -289,12 +282,26 @@ P.submissions=()=>{
   const H=`<h1 class="ph sh">${ico('history',32)} My Submissions</h1><p class="ps" style="max-width:700px">Every problem you've attempted — practice + contest — sorted by most recent. Click a row to see the code you wrote and the per-test verdict.</p>`;
   if(!SUBS)return H+loading();
   const S=SUBS;
-  const rows=S.rows.filter(r=>(S_VER==='all'||r.verdict===S_VER)&&(S_LANG==='all'||r.language===S_LANG));
+  const allRows=S.rows.filter(r=>{
+    const src=r.source||'contest';
+    return (S_SRC==='all'||src===S_SRC)&&(S_VER==='all'||r.verdict===S_VER)&&(S_LANG==='all'||r.language===S_LANG);
+  });
+  const totalPages=Math.max(1,Math.ceil(allRows.length/S_SIZE));
+  if(S_PAGE>totalPages)S_PAGE=totalPages;
+  const startIdx=(S_PAGE-1)*S_SIZE;
+  const rows=allRows.slice(startIdx,startIdx+S_SIZE);
   const langs=[...new Set(S.rows.map(r=>r.language))];
-  const ST4=[['TOTAL SUBMISSIONS',S.total,'Across practice + contest',''],['ACCEPTED',S.accepted,'Got AC at least once','checkcircle'],['PRACTICE',0,'Outside any contest','code'],['CONTEST',S.total,'Inside contests / live rounds','trophy']];
+  const pCnt=S.practice!=null?S.practice:S.rows.filter(r=>r.source==='practice').length;
+  const cCnt=S.contest!=null?S.contest:(S.total-pCnt);
+  const ST4=[['TOTAL SUBMISSIONS',S.total,'Across practice + contest',''],['ACCEPTED',S.accepted,'Got AC at least once','checkcircle'],['PRACTICE',pCnt,'Outside any contest','code'],['CONTEST',cCnt,'Inside contests / live rounds','trophy']];
+  const srcCell=r=>{
+    if((r.source||'contest')==='practice')return`<span class="chipc">Practice</span>`;
+    return`<div style="display:flex;flex-direction:column;gap:2px"><span class="chipc" style="width:fit-content">${esc(r.problem_id)}</span><small class="mut" style="max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.contest)}</small></div>`;
+  };
+  const pager=allRows.length?`<div class="row" style="padding:14px 18px;border-top:1px solid var(--bd-subtle);align-items:center;gap:12px;flex-wrap:wrap"><span class="mut14">Page ${S_PAGE} of ${totalPages}</span><div style="display:flex;align-items:center;gap:8px"><select class="sel" style="width:104px;height:36px" onchange="CT.setSubSize(this.value)">${[10,25,50,100].map(n=>`<option value="${n}" ${S_SIZE===n?'selected':''}>${n} / page</option>`).join('')}</select><button class="vbtn" style="height:36px;padding:0 12px" ${S_PAGE<=1?'disabled':''} onclick="CT.setSubPage(${S_PAGE-1})" aria-label="Previous page">${ico('chevleft',15)}</button><button class="vbtn" style="height:36px;padding:0 12px" ${S_PAGE>=totalPages?'disabled':''} onclick="CT.setSubPage(${S_PAGE+1})" aria-label="Next page">${ico('chevright',15)}</button></div></div>`:'';
   return`${H}<div class="g4s4">${ST4.map(s=>`<div class="sc4"><div class="sl4">${s[3]?ico(s[3],14):''}${s[0]}</div><b>${s[1]}</b><span>${s[2]}</span></div>`).join('')}</div>
-<div class="fcard"><div class="fl"><label>Source</label><select class="sel" style="width:128px" onchange="CT.setSubFilter('src',this.value)"><option value="all">All</option><option value="contest">Contest</option></select></div><div class="fl"><label>Verdict</label><select class="sel" style="width:178px" onchange="CT.setSubFilter('ver',this.value)"><option value="all" ${S_VER==='all'?'selected':''}>All verdicts</option><option value="Accepted" ${S_VER==='Accepted'?'selected':''}>Accepted</option><option value="Wrong Answer" ${S_VER==='Wrong Answer'?'selected':''}>Wrong Answer</option><option value="Compilation Error" ${S_VER==='Compilation Error'?'selected':''}>Compilation Error</option><option value="Runtime Error" ${S_VER==='Runtime Error'?'selected':''}>Runtime Error</option><option value="Time Limit Exceeded" ${S_VER==='Time Limit Exceeded'?'selected':''}>Time Limit Exceeded</option></select></div><div class="fl"><label>Language</label><select class="sel" style="width:148px" onchange="CT.setSubFilter('lang',this.value)"><option value="all">All languages</option>${langs.map(l=>`<option value="${esc(l)}" ${S_LANG===l?'selected':''}>${esc(l)}</option>`).join('')}</select></div><span class="fm">${rows.length} submissions matching filters</span></div>
-<div class="tcard"><table class="stbl"><tr><th>Problem</th><th>Source</th><th>Verdict</th><th>Score</th><th>Language</th><th>Time</th><th>Submitted</th><th>Action</th></tr>${rows.length?rows.map(r=>`<tr><td><b>${esc(r.title)}</b><small>${esc(r.contest)} · ${esc(r.problem_id)}</small></td><td><span class="chipc">${ico('code',12)} Contest</span></td><td><span class="vd ${r.verdict==='Accepted'?'ok':'bad'}">${r.verdict==='Accepted'?ico('checkcircle',13):''} ${esc(r.verdict)}</span></td><td>${r.passed}/${r.total}</td><td class="lg2">${esc(r.language)}</td><td>${r.time_ms}ms</td><td>${new Date(r.created_at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</td><td><button class="vbtn" onclick="CT.viewSub(${r.id})">View</button></td></tr>`).join(''):'<tr><td colspan="8" class="mut" style="padding:28px 0">No submissions yet — enter a contest and submit some code.</td></tr>'}</table></div>`;
+<div class="fcard"><div class="fl"><label>Source</label><select class="sel" style="width:128px" onchange="CT.setSubFilter('src',this.value)"><option value="all" ${S_SRC==='all'?'selected':''}>All sources</option><option value="practice" ${S_SRC==='practice'?'selected':''}>Practice</option><option value="contest" ${S_SRC==='contest'?'selected':''}>Contest</option></select></div><div class="fl"><label>Verdict</label><select class="sel" style="width:178px" onchange="CT.setSubFilter('ver',this.value)"><option value="all" ${S_VER==='all'?'selected':''}>All verdicts</option><option value="Accepted" ${S_VER==='Accepted'?'selected':''}>Accepted</option><option value="Wrong Answer" ${S_VER==='Wrong Answer'?'selected':''}>Wrong Answer</option><option value="Compilation Error" ${S_VER==='Compilation Error'?'selected':''}>Compilation Error</option><option value="Runtime Error" ${S_VER==='Runtime Error'?'selected':''}>Runtime Error</option><option value="Time Limit Exceeded" ${S_VER==='Time Limit Exceeded'?'selected':''}>Time Limit Exceeded</option></select></div><div class="fl"><label>Language</label><select class="sel" style="width:148px" onchange="CT.setSubFilter('lang',this.value)"><option value="all" ${S_LANG==='all'?'selected':''}>All languages</option>${langs.map(l=>`<option value="${esc(l)}" ${S_LANG===l?'selected':''}>${esc(l)}</option>`).join('')}</select></div><span class="fm">${allRows.length} submissions</span></div>
+<div class="tcard"><table class="stbl"><tr><th>Problem</th><th>Source</th><th>Verdict</th><th>Score</th><th>Language</th><th>Time</th><th>Submitted</th><th>Action</th></tr>${rows.length?rows.map(r=>`<tr><td><b>${esc(r.title)}</b>${(r.source||'contest')==='practice'?'':`<small>${esc(r.contest)} · ${esc(r.problem_id)}</small>`}</td><td>${srcCell(r)}</td><td><span class="vd ${r.verdict==='Accepted'?'ok':'bad'}">${r.verdict==='Accepted'?ico('checkcircle',13):''} ${esc(r.verdict)}</span></td><td>${r.passed}/${r.total}</td><td class="lg2">${esc(r.language)}</td><td>${r.time_ms}ms</td><td>${new Date(r.created_at).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})}</td><td><button class="vbtn" onclick="CT.viewSub(${r.id})">View</button></td></tr>`).join(''):'<tr><td colspan="8" class="mut" style="padding:28px 0">No submissions match your filters.</td></tr>'}</table>${pager}</div>`;
 };
 
 window.afterRender=full=>{

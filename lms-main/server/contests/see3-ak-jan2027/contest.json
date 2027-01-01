@@ -10,7 +10,7 @@
  "regCloseTime": "09:00 am",
  "startsAt": "2027-01-02T08:30:00+05:30",
  "endsAt": "2027-01-02T11:00:00+05:30",
- "enforceWindow": true,
+ "enforceWindow": false,
  "description": "SEE A to K Section January 2027",
  "subtitle": "Competitive \u00b7 Competitive Coding",
  "proctoring": "BASIC",

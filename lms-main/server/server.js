@@ -92,11 +92,16 @@ const tokenFromReq = req => {
   const c = parseCookies(req).lms_session || '';
   return /^[a-f0-9]{64}$/.test(c) ? c : null;
 };
+const isPublicSignupEnabled = () => {
+  const row = db.prepare("SELECT v FROM meta WHERE k='public_signup_enabled'").get();
+  return Boolean(row && (row.v === '1' || row.v === 'true'));
+};
 const formatUser = u => ({
   id: u.id,
   name: u.name,
   email: u.email,
   role: u.role || 'student',
+  mustChangePassword: Boolean(u.must_change_password ?? u.mustChangePassword),
   profilePicture: u.profile_picture ?? u.profilePicture ?? null,
   avatarUrl: u.profile_picture ?? u.profilePicture ?? null,
   createdAt: u.created_at ?? u.createdAt ?? null,
@@ -107,12 +112,16 @@ const userFrom = req => {
   if (!tok) return null;
   const th = hashToken(tok), t = now();
   const row = db.prepare(`
-    SELECT u.id,u.name,u.email,u.role,u.profile_picture,u.created_at,u.updated_at,s.last_seen_at
+    SELECT u.id,u.name,u.email,u.role,u.must_change_password,u.profile_picture,u.created_at,u.updated_at,s.last_seen_at,s.expires_at
     FROM auth_sessions s
     JOIN users u ON u.id=s.user_id
-    WHERE s.token_hash=? AND s.expires_at>?
-  `).get(th, t);
+    WHERE s.token_hash=?
+  `).get(th);
   if (!row) return null;
+  if (row.expires_at <= t) {
+    db.prepare('DELETE FROM auth_sessions WHERE token_hash=?').run(th);
+    return null;
+  }
   if (t - row.last_seen_at > 60000) {
     db.prepare('UPDATE auth_sessions SET last_seen_at=? WHERE token_hash=?').run(t, th);
   }
@@ -123,7 +132,11 @@ const requireRole = (c, ...roles) => {
 };
 
 /* ---- Safe Exam Browser (SEB) verification & session management ---- */
-const sebCookie = (req, sid, maxAgeSec) => `bmsce_seb=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${isHttps(req) ? '; Secure' : ''}`;
+const SEB_COOKIE_PREFIX = 'bmsce_seb_';
+const SEB_COOKIE_NAME_RE = /^bmsce_seb(?:_[a-f0-9]{16})?$/;
+const isValidSebSid = sid => /^[a-f0-9]{48}$/.test(String(sid || ''));
+const sebCookieName = cid => SEB_COOKIE_PREFIX + seb.sha256Hex(String(cid || '__global__')).slice(0, 16);
+const sebCookie = (req, name, sid, maxAgeSec) => `${name}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${isHttps(req) ? '; Secure' : ''}`;
 
 function sebCandidateOrigins(req) {
   const out = new Set();
@@ -222,7 +235,9 @@ function publicSebDto(required, cfg, checkRes, info) {
 function upsertSebSession(req, res, user, cid, meta) {
   const ts = now(), exp = ts + SEB_SESSION_TTL_MS;
   const cookies = parseCookies(req);
-  const existingSid = String(cookies.bmsce_seb || req.headers['x-seb-token'] || '').trim();
+  const cName = sebCookieName(cid);
+  const rawSid = String(cookies[cName] || req.headers['x-seb-token'] || '').trim();
+  const existingSid = isValidSebSid(rawSid) ? rawSid : '';
   const ip = String(clientIp(req) || '').slice(0, 64);
   const ua = String((req && req.headers['user-agent']) || '').slice(0, 220);
 
@@ -231,7 +246,8 @@ function upsertSebSession(req, res, user, cid, meta) {
     if (row && !row.revoked_at) {
       db.prepare('UPDATE seb_sessions SET method=?,seb_version=?,config_key_hash=?,request_hash=?,ip=?,user_agent=?,last_seen_at=?,expires_at=? WHERE id=?')
         .run(meta.method, meta.sebVersion || null, meta.configSig || null, meta.bekFlag ? '1' : null, ip, ua, ts, exp, existingSid);
-      return { sid: existingSid, expiresAt: exp, created: false };
+      if (req && res) appendCookie(res, sebCookie(req, cName, existingSid, Math.floor(SEB_SESSION_TTL_MS / 1000)));
+      return { sid: existingSid, cookieName: cName, expiresAt: exp, created: false };
     }
   }
 
@@ -239,8 +255,8 @@ function upsertSebSession(req, res, user, cid, meta) {
   db.prepare('DELETE FROM seb_sessions WHERE expires_at<?').run(ts - 86400e3);
   db.prepare('INSERT INTO seb_sessions(id,user_id,contest_id,method,seb_version,config_key_hash,request_hash,ip,user_agent,verified_at,last_seen_at,expires_at,revoked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)')
     .run(sid, user.id, cid, meta.method, meta.sebVersion || null, meta.configSig || null, meta.bekFlag ? '1' : null, ip, ua, ts, ts, exp);
-  if (req && res) appendCookie(res, sebCookie(req, sid, Math.floor(SEB_SESSION_TTL_MS / 1000)));
-  return { sid, expiresAt: exp, created: true };
+  if (req && res) appendCookie(res, sebCookie(req, cName, sid, Math.floor(SEB_SESSION_TTL_MS / 1000)));
+  return { sid, cookieName: cName, expiresAt: exp, created: true };
 }
 
 function resolveJsCandidateUrls(req, origins, rawJsUrl) {
@@ -340,8 +356,11 @@ function verifyContestSeb(req, res, user, ct, opts = {}) {
     return { cfg, info, sessionId: sess.sid, ...publicSebDto(true, cfg, { verified: true, method: 'js:' + proof.method, sebVersion: proof.sebVersion, expiresAt: sess.expiresAt }, info) };
   }
 
-  // 3. Bound active SEB session cookie/token (handles temporary reconnection drops & WKWebView reloads)
-  const sid = String(parseCookies(req).bmsce_seb || req.headers['x-seb-token'] || '').trim();
+  // 3. Bound active SEB session cookie/token scoped per contest/quiz (handles temporary reconnection drops & WKWebView reloads)
+  const cookies = parseCookies(req);
+  const cName = sebCookieName(cid);
+  const rawSid = String(cookies[cName] || req.headers['x-seb-token'] || '').trim();
+  const sid = isValidSebSid(rawSid) ? rawSid : '';
   if (sid) {
     const row = db.prepare('SELECT * FROM seb_sessions WHERE id=? AND user_id=? AND contest_id=?').get(sid, user.id, cid);
     if (row) {
@@ -599,24 +618,29 @@ R('GET', '/api/health', c => {
     sebSupported: true,
     sebHeaderDetected: hdrCk || hdrBek,
     sebVersion: seb.extractSebVersion(c.req.headers['user-agent'] || ''),
-    officialDownloadUrl: SEB_OFFICIAL_URL
+    officialDownloadUrl: SEB_OFFICIAL_URL,
+    publicSignupEnabled: isPublicSignupEnabled()
   };
 }, false);
 
+R('GET', '/api/auth/config', () => ({ publicSignupEnabled: isPublicSignupEnabled() }), false);
+
+const SESSION_TTL_MS = Math.max(60e3, (+process.env.SESSION_TTL_HOURS || 168) * 3600e3);
 function createSession(user, req, res) {
   const t = crypto.randomBytes(32).toString('hex');
-  const th = hashToken(t), ts = now(), exp = ts + 7 * 864e5;
+  const th = hashToken(t), ts = now(), exp = ts + SESSION_TTL_MS;
   const ip = String(clientIp(req) || '').slice(0, 64);
   const ua = String(req.headers['user-agent'] || '').slice(0, 200);
   db.prepare('DELETE FROM auth_sessions WHERE expires_at<?').run(ts);
   db.prepare('INSERT INTO auth_sessions(token_hash,user_id,created_at,last_seen_at,expires_at,ip,user_agent) VALUES(?,?,?,?,?,?,?)')
     .run(th, user.id, ts, ts, exp, ip, ua);
-  if (req && res) appendCookie(res, sessionCookie(req, t, 7 * 86400));
+  if (req && res) appendCookie(res, sessionCookie(req, t, Math.floor(SESSION_TTL_MS / 1000)));
   return { token: t, user: formatUser(user) };
 }
 
 const regHits = new Map();
 R('POST', '/api/auth/register', async c => {
+  if (!isPublicSignupEnabled()) bad(403, 'Public signup is disabled. Please contact an administrator.');
   const ip = String(clientIp(c.req) || '');
   if (hitLimit(regHits, 'reg|' + ip, 50, 15 * 60e3)) bad(429, 'Too many accounts created from this IP. Try again later.');
   const b = c.body;
@@ -632,7 +656,7 @@ R('POST', '/api/auth/register', async c => {
   const ph = await hashPassword(pw), ts = now();
   let uid;
   try {
-    const r = db.prepare("INSERT INTO users(name,email,password_hash,role,profile_picture,created_at,updated_at) VALUES(?,?,?,'student',NULL,?,?)")
+    const r = db.prepare("INSERT INTO users(name,email,password_hash,role,must_change_password,profile_picture,created_at,updated_at) VALUES(?,?,?,'student',0,NULL,?,?)")
       .run(name, email, ph, ts, ts);
     uid = Number(r.lastInsertRowid);
   } catch (e) {
@@ -640,7 +664,7 @@ R('POST', '/api/auth/register', async c => {
     throw e;
   }
   provisionNewUser(uid, false);
-  const user = db.prepare('SELECT id,name,email,role,profile_picture,created_at,updated_at FROM users WHERE id=?').get(uid);
+  const user = db.prepare('SELECT id,name,email,role,must_change_password,profile_picture,created_at,updated_at FROM users WHERE id=?').get(uid);
   try {
     mailer.sendWelcomeEmail({ name: user.name, email: user.email, loginUrl: `${reqOrigin(c.req)}/#login` });
   } catch (e) {}
@@ -653,7 +677,7 @@ R('POST', '/api/auth/login', async c => {
   if (!email || !pw) bad(400, 'Enter your email and password');
   const key = clientIp(c.req) + '|' + email;
   throttle(key);
-  const u = db.prepare('SELECT id,name,email,password_hash,role,profile_picture,created_at,updated_at FROM users WHERE email=?').get(email);
+  const u = db.prepare('SELECT id,name,email,password_hash,role,must_change_password,profile_picture,created_at,updated_at FROM users WHERE email=?').get(email);
   const ok = await verifyPassword(pw, u && u.password_hash ? u.password_hash : DUMMY_HASH);
   if (!u || !u.password_hash || !ok) {
     failed(key);
@@ -670,7 +694,27 @@ R('POST', '/api/auth/login', async c => {
 
 R('POST', '/api/auth/logout', c => {
   const tok = tokenFromReq(c.req);
-  if (tok) db.prepare('DELETE FROM auth_sessions WHERE token_hash=?').run(hashToken(tok));
+  const ts = now();
+  let uid = null;
+  if (tok) {
+    const th = hashToken(tok);
+    const sess = db.prepare('SELECT user_id FROM auth_sessions WHERE token_hash=?').get(th);
+    if (sess) uid = sess.user_id;
+    db.prepare('DELETE FROM auth_sessions WHERE token_hash=?').run(th);
+  }
+  const cookies = parseCookies(c.req);
+  const sebCookieNames = Object.keys(cookies).filter(k => SEB_COOKIE_NAME_RE.test(k));
+  const sids = new Set();
+  for (const k of sebCookieNames) {
+    if (isValidSebSid(cookies[k])) sids.add(cookies[k]);
+    appendCookie(c.res, sebCookie(c.req, k, '', 0));
+  }
+  const hdrSid = String(c.req.headers['x-seb-token'] || '').trim();
+  if (isValidSebSid(hdrSid)) sids.add(hdrSid);
+  if (uid != null && sids.size) {
+    const rev = db.prepare('UPDATE seb_sessions SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL');
+    for (const sid of sids) rev.run(ts, sid, uid);
+  }
   appendCookie(c.res, sessionCookie(c.req, '', 0));
   return { ok: true };
 }, false);
@@ -690,7 +734,7 @@ const updateProfileHandler = c => {
   }
   const ts = now();
   db.prepare('UPDATE users SET name=?,profile_picture=?,updated_at=? WHERE id=?').run(name, pic, ts, c.u.id);
-  const updated = db.prepare('SELECT id,name,email,role,profile_picture,created_at,updated_at FROM users WHERE id=?').get(c.u.id);
+  const updated = db.prepare('SELECT id,name,email,role,must_change_password,profile_picture,created_at,updated_at FROM users WHERE id=?').get(c.u.id);
   return { user: formatUser(updated) };
 };
 R('PATCH', '/api/me', updateProfileHandler);
@@ -702,13 +746,15 @@ R('POST', '/api/auth/password', async c => {
   if (!curPw) bad(400, 'Enter your current password');
   const pwErr = passwordProblem(newPw);
   if (pwErr) bad(400, pwErr);
+  if (newPw === curPw) bad(400, 'New password must be different from your current password');
   const row = db.prepare('SELECT password_hash FROM users WHERE id=?').get(c.u.id);
   if (!row || !(await verifyPassword(curPw, row.password_hash))) bad(401, 'Current password is incorrect');
   const ph = await hashPassword(newPw), ts = now();
-  db.prepare('UPDATE users SET password_hash=?,updated_at=? WHERE id=?').run(ph, ts, c.u.id);
+  db.prepare('UPDATE users SET password_hash=?,must_change_password=0,updated_at=? WHERE id=?').run(ph, ts, c.u.id);
   const tok = tokenFromReq(c.req);
   if (tok) db.prepare('DELETE FROM auth_sessions WHERE user_id=? AND token_hash<>?').run(c.u.id, hashToken(tok));
-  return { ok: true };
+  const updated = db.prepare('SELECT id,name,email,role,must_change_password,profile_picture,created_at,updated_at FROM users WHERE id=?').get(c.u.id);
+  return { ok: true, user: formatUser(updated) };
 });
 
 /* ---- Password recovery (single-use, hashed, expiring reset tokens) ---- */
@@ -766,7 +812,7 @@ R('POST', '/api/auth/reset', async c => {
   const done = tx(() => {
     const claim = db.prepare('UPDATE password_resets SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires_at>?').run(ts, r.token_hash, ts);
     if (!claim.changes) return false;
-    db.prepare('UPDATE users SET password_hash=?,updated_at=? WHERE id=?').run(ph, ts, r.user_id);
+    db.prepare('UPDATE users SET password_hash=?,must_change_password=0,updated_at=? WHERE id=?').run(ph, ts, r.user_id);
     db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(r.user_id);
     db.prepare('DELETE FROM password_resets WHERE user_id=? AND token_hash<>?').run(r.user_id, r.token_hash);
     return true;
@@ -957,8 +1003,21 @@ R('GET', '/api/leaderboard/xp', c => lms.getXpLeaderboard(c.u.id));
 
 R('GET', '/api/admin/users', c => {
   requireRole(c, 'admin');
-  const users = db.prepare("SELECT id,name,email,role,profile_picture,created_at,updated_at FROM users WHERE email NOT LIKE '%@peer.local' ORDER BY id ASC").all().map(formatUser);
-  return { users };
+  const users = db.prepare("SELECT id,name,email,role,must_change_password,profile_picture,created_at,updated_at FROM users WHERE email NOT LIKE '%@peer.local' ORDER BY id ASC").all().map(formatUser);
+  return { users, publicSignupEnabled: isPublicSignupEnabled() };
+});
+
+R('GET', '/api/admin/settings', c => {
+  requireRole(c, 'admin');
+  return { publicSignupEnabled: isPublicSignupEnabled() };
+});
+
+R('PATCH', '/api/admin/settings', c => {
+  requireRole(c, 'admin');
+  if (typeof c.body.publicSignupEnabled !== 'boolean') bad(400, 'publicSignupEnabled must be a boolean');
+  db.prepare("INSERT INTO meta(k,v) VALUES('public_signup_enabled',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v")
+    .run(c.body.publicSignupEnabled ? '1' : '0');
+  return { ok: true, publicSignupEnabled: isPublicSignupEnabled() };
 });
 
 R('PATCH', '/api/admin/users/:id/role', c => {
@@ -971,7 +1030,7 @@ R('PATCH', '/api/admin/users/:id/role', c => {
   if (!target) bad(404, 'User not found');
   const ts = now();
   db.prepare('UPDATE users SET role=?,updated_at=? WHERE id=?').run(role, ts, uid);
-  return { ok: true, user: formatUser(db.prepare('SELECT id,name,email,role,profile_picture,created_at,updated_at FROM users WHERE id=?').get(uid)) };
+  return { ok: true, user: formatUser(db.prepare('SELECT id,name,email,role,must_change_password,profile_picture,created_at,updated_at FROM users WHERE id=?').get(uid)) };
 });
 
 R('GET', '/api/admin/contests', c => {
@@ -1121,7 +1180,7 @@ R('GET', '/api/admin/seb/audit', c => {
 });
 
 R('GET', '/api/contests', c => ({
-  contests: db.prepare('SELECT * FROM contests ORDER BY rowid').all().map(x => {
+  contests: db.prepare('SELECT * FROM contests WHERE COALESCE(listed,1)=1 ORDER BY rowid').all().map(x => {
     const win = getContestWindowState(x, now());
     const a = sync(getAttempt(c.u.id, x.id), x);
     const sebState = verifyContestSeb(c.req, c.res, c.u, x, { logFailure: false });
@@ -1317,8 +1376,26 @@ R('GET', '/api/contests/:cid/leaderboard', c => {
 });
 
 R('GET', '/api/submissions', c => {
-  const rows = db.prepare('SELECT s.id,s.contest_id,s.problem_id,p.title,ct.title contest,s.language,s.verdict,s.passed,s.total,s.time_ms,s.created_at FROM submissions s JOIN problems p ON p.contest_id=s.contest_id AND p.id=s.problem_id JOIN contests ct ON ct.id=s.contest_id WHERE s.user_id=? ORDER BY s.id DESC LIMIT 200').all(c.u.id);
-  return { rows, total: rows.length, accepted: new Set(rows.filter(r => r.verdict === 'Accepted').map(r => r.contest_id + r.problem_id)).size };
+  const rows = db.prepare(`
+    SELECT s.id,s.contest_id,s.problem_id,
+           COALESCE(s.problem_title,p.title,s.problem_id) title,
+           COALESCE(s.contest_title,ct.title,s.contest_id) contest,
+           COALESCE(s.source,'contest') source,
+           s.language,s.verdict,s.passed,s.total,s.time_ms,s.created_at
+    FROM submissions s
+    LEFT JOIN problems p ON p.contest_id=s.contest_id AND p.id=s.problem_id
+    LEFT JOIN contests ct ON ct.id=s.contest_id
+    WHERE s.user_id=?
+    ORDER BY s.created_at DESC, s.id DESC
+    LIMIT 200
+  `).all(c.u.id);
+  const practice = rows.filter(r => r.source === 'practice').length;
+  const contest = rows.length - practice;
+  const accepted = new Set(
+    rows.filter(r => r.verdict === 'Accepted')
+      .map(r => r.source === 'practice' ? 'practice:' + r.title : r.contest_id + ':' + r.problem_id)
+  ).size;
+  return { rows, total: rows.length, accepted, practice, contest };
 });
 
 R('GET', '/api/submissions/:id', c => db.prepare('SELECT id,language,code,verdict,passed,total FROM submissions WHERE id=? AND user_id=?').get(+c.p.id || 0, c.u.id) || bad(404, 'Submission not found'));
@@ -1376,7 +1453,10 @@ const server = http.createServer(async (req, res) => {
     const m = rt.re.exec(url.pathname), p = {};
     rt.keys.forEach((k, i) => p[k] = decodeURIComponent(m[i + 1]));
     let u = null;
-    if (rt.auth) { u = userFrom(req); if (!u) return send(res, 401, { error: 'Please sign in' }, req); }
+    if (rt.auth) {
+      u = userFrom(req);
+      if (!u) return send(res, 401, { error: 'Please sign in' }, req);
+    }
     const body = (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') ? await readBody(req) : {};
     const out = await rt.h({ req, res, u, p, body, url });
     send(res, 200, out, req);
@@ -1401,7 +1481,7 @@ if (require.main === module) {
   ready.then(() => {
     server.listen(PORT, '0.0.0.0', () => {
       const langs = Object.entries(HEALTH).filter(([k]) => ['JAVA', 'PYTHON', 'C', 'CPP', 'JAVASCRIPT'].includes(k)).map(([k, v]) => `${k}:${v ? '✓' : '✗ not installed'}`).join('  ');
-      const demoLine = (process.env.NODE_ENV === 'production' && process.env.SHOW_DEMO_BANNER !== '1') ? '' : '\n  Demo login: rishitha@bmsce.ac.in / Student@123  (or sign up)';
+      const demoLine = (process.env.NODE_ENV === 'production' && process.env.SHOW_DEMO_BANNER !== '1') ? '' : '\n  Public signup: ' + (isPublicSignupEnabled() ? 'enabled' : 'disabled (admin-managed)');
       console.log(`\n  BMSCE LMS running →  http://localhost:${PORT}${demoLine}\n  Languages ready: ${langs}\n`);
     });
   }).catch(e => {

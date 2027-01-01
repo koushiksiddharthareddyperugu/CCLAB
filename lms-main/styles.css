@@ -204,6 +204,7 @@ aside{
   display:flex;
   flex-direction:column;
   overflow:hidden;
+  transition:width .18s ease;
 }
 .logo{
   height:68px;
@@ -212,7 +213,7 @@ aside{
   display:flex;
   align-items:center;
   gap:11px;
-  padding:0 20px 0 38px;
+  padding:0 18px;
   font-size:18px;
   font-weight:700;
   letter-spacing:-0.018em;
@@ -223,8 +224,8 @@ aside{
   width:36px;
   height:36px;
   border-radius:10px;
-  background:var(--acc);
-  color:var(--acc-fg);
+  background:#572D60;
+  color:#FFFFFF;
   display:grid;
   place-items:center;
   font-style:normal;
@@ -285,6 +286,7 @@ aside a.on{
 }
 aside a.on .ic{color:var(--acc);opacity:1}
 
+.rail-div,.rail-more{display:none}
 .sfoot{
   flex-shrink:0;
   border-top:1px solid var(--bd);
@@ -295,7 +297,7 @@ aside a.on .ic{color:var(--acc);opacity:1}
 #tg{
   position:fixed;
   left:243px;
-  top:84px;
+  top:83px;
   width:30px;
   height:30px;
   border-radius:50%;
@@ -309,21 +311,36 @@ aside a.on .ic{color:var(--acc);opacity:1}
   z-index:12;
   cursor:pointer;
   box-shadow:var(--shadow-sm);
-  transition:border-color .15s,background .15s;
+  transition:left .18s ease,border-color .15s,background .15s;
 }
 #tg:hover{border-color:var(--acc);color:var(--tx)}
 #tg::before{
   content:"";
-  width:6.5px;
-  height:6.5px;
-  border-left:1.75px solid currentColor;
-  border-bottom:1.75px solid currentColor;
-  transform:rotate(45deg);
-  margin-left:2px;
+  position:absolute;
+  top:50%;
+  left:50%;
+  width:7px;
+  height:7px;
+  border-left:1.8px solid currentColor;
+  border-bottom:1.8px solid currentColor;
+  transform:translate(calc(-50% + 1.5px),-50%) rotate(45deg);
+  margin:0;
 }
-body.col aside{display:none}
-body.col #tg{left:10px}
-body.col #tg::before{transform:rotate(-135deg);margin-left:-2px}
+body.col aside{width:64px}
+body.col .logo{padding:0;justify-content:center}
+body.col .logo span{display:none}
+body.col .snav{padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:4px;overflow-y:auto;overflow-x:hidden}
+body.col .grp{display:none}
+body.col aside a{width:42px;height:42px;padding:0;margin:0;justify-content:center;border-radius:12px}
+body.col aside a span{display:none}
+body.col aside a.rail-sec:not(.on){display:none}
+body.col aside a.on{background:var(--acc-soft);box-shadow:none;color:var(--acc)}
+body.col .rail-div{display:block;width:28px;height:1px;background:var(--bd-subtle);margin:6px auto;flex-shrink:0}
+body.col .rail-more{display:grid;place-items:center;width:42px;height:42px;border:0;border-radius:12px;background:transparent;color:var(--tx2);cursor:pointer;flex-shrink:0;transition:background .13s ease,color .13s ease}
+body.col .rail-more:hover{background:var(--card2);color:var(--tx)}
+body.col .sfoot{padding:10px 0;display:flex;justify-content:center}
+body.col #tg{left:49px}
+body.col #tg::before{transform:translate(calc(-50% - 1.5px),-50%) rotate(-135deg);margin:0}
 
 /* ==========================================================================
    Top Header (Phase 5)
@@ -336,20 +353,20 @@ header{
   display:flex;
   align-items:center;
   gap:12px;
-  padding:0 28px;
+  padding:0 32px;
   position:sticky;
   top:0;
   z-index:10;
   flex-shrink:0;
 }
 .search{
-  width:348px;
+  width:356px;
   max-width:100%;
-  height:40px;
-  padding:0 9px 0 13px;
+  height:42px;
+  padding:0 10px 0 14px;
   border:1px solid var(--bd);
-  border-radius:11px;
-  background:var(--search-bg);
+  border-radius:12px;
+  background:var(--inp);
   color:var(--mut);
   font-size:14px;
   display:flex;
@@ -365,7 +382,7 @@ kbd{
   height:26px;
   padding:0 8px;
   border-radius:7px;
-  background:var(--card);
+  background:var(--card2);
   border:1px solid var(--bd);
   font-family:var(--font-primary);
   font-size:12px;
@@ -452,25 +469,29 @@ kbd{
   position:absolute;
   right:0;
   top:46px;
-  width:236px;
+  width:248px;
   background:var(--card);
   border:1px solid var(--bd);
-  border-radius:14px;
-  padding:6px;
+  border-radius:12px;
+  padding:0;
   box-shadow:var(--shadow-md);
   z-index:40;
+  overflow:hidden;
 }
-.um-h{padding:10px 12px 9px;border-bottom:1px solid var(--bd-subtle);margin-bottom:4px}
-.um-h b{display:block;font-size:13.5px;font-weight:600;color:var(--tx)}
-.um-h small{display:block;font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis}
+.um-h{padding:12px 14px 11px;border-bottom:1px solid var(--bd-subtle)}
+.um-h b{display:block;font-size:14.5px;font-weight:700;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.um-h small{display:block;font-size:12.5px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.um-role{display:inline-flex;align-items:center;margin-top:7px;padding:2px 10px;border-radius:999px;background:var(--card2);color:var(--tx2);font-size:12px;font-weight:500;line-height:1.4}
+.um-sec{padding:5px 6px;border-bottom:1px solid var(--bd-subtle)}
+.um-sec-end{border-bottom:0}
 .um-r{
   display:flex;
   align-items:center;
-  gap:9px;
+  gap:10px;
   width:100%;
-  padding:9px 11px;
+  padding:9px 10px;
   border:0;
-  border-radius:9px;
+  border-radius:8px;
   background:transparent;
   color:var(--tx);
   font-size:13.5px;
@@ -480,13 +501,15 @@ kbd{
   text-decoration:none;
 }
 .um-r:hover{background:var(--card2)}
+.um-r.um-out{color:var(--err)}
+.um-r.um-out:hover{background:var(--err-soft)}
 .hamb,.scrim{display:none}
 
 /* ==========================================================================
    Main Content Viewport & Shared Cards / Controls (Phase 6–8)
    ========================================================================== */
 #view{
-  padding:32px 36px 44px;
+  padding:28px 32px 44px;
   width:100%;
   max-width:1240px;
 }
@@ -1171,7 +1194,7 @@ td{padding:14px 12px;border-top:1px solid var(--bd-subtle);font-size:14px;color:
   color:var(--tx2);
 }
 .cc-ch .proc-chip{background:var(--warn-soft);border-color:var(--warn-bd);color:var(--warn)}
-.cc-dt{display:flex;align-items:center;gap:6px;margin-top:14px;font-size:12.5px;color:var(--mut)}
+.cc-dt{display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:14px;font-size:12.5px;color:var(--mut)}
 
 /* Quiz Cards */
 .qh{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
@@ -1783,7 +1806,7 @@ html[data-theme="light"] .au{
   width:34px;
   height:34px;
   border-radius:9px;
-  background:#542B60;
+  background:#636BFF;
   color:#FFFFFF;
   display:grid;
   place-items:center;
@@ -2285,7 +2308,7 @@ html[data-theme="light"] .au{
   width:30px;
   height:30px;
   border-radius:8px;
-  background:#542B60;
+  background:#636BFF;
   color:#FFFFFF;
   display:grid;
   place-items:center;
@@ -2547,7 +2570,7 @@ html[data-theme="light"] .au{
   width:32px;
   height:32px;
   border-radius:8px;
-  background:#572D60;
+  background:#636BFF;
   color:#FFFFFF;
   display:grid;
   place-items:center;
@@ -3286,7 +3309,7 @@ body.quizMode aside a,body.quizMode aside .logo,body.quizMode header .search{opa
    Responsive Design (Phase 10 — Desktop first, clean tablet & mobile)
    ========================================================================== */
 @media (min-width:1720px){
-  .kgrid,.cgrid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .kgrid{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media (max-width:1140px){
   .cgrid,.kgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -3311,8 +3334,17 @@ body.quizMode aside a,body.quizMode aside .logo,body.quizMode header .search{opa
   .sg{grid-template-columns:1fr}
   .sgr{display:none}
   .sgl{min-height:100vh;padding:24px 20px}
-  aside{position:fixed;left:0;top:0;bottom:0;z-index:60;height:100vh;transform:translateX(-100%);transition:transform .2s ease}
-  body.col aside{display:flex}
+  aside{position:fixed;left:0;top:0;bottom:0;z-index:60;height:100vh;width:258px;transform:translateX(-100%);transition:transform .2s ease}
+  body.col aside{display:flex;width:258px}
+  body.col .logo{padding:0 18px;justify-content:flex-start}
+  body.col .logo span,body.col aside a span{display:inline}
+  body.col .grp{display:flex}
+  body.col .snav{padding:14px 12px 12px;align-items:stretch;gap:0}
+  body.col aside a{width:auto;padding:0 15px;margin:2px 0;justify-content:flex-start}
+  body.col aside a.rail-sec:not(.on){display:flex}
+  body.col aside a.on{box-shadow:inset 3.5px 0 0 var(--acc);color:var(--tx)}
+  body.col .rail-div,body.col .rail-more{display:none}
+  body.col .sfoot{padding:10px 12px;display:block}
   body.nav-open aside{transform:none;box-shadow:var(--shadow-md)}
   .scrim{display:block;position:fixed;inset:0;background:rgba(15,12,20,.55);z-index:55;opacity:0;pointer-events:none;transition:opacity .2s}
   body.nav-open .scrim{opacity:1;pointer-events:auto}

@@ -27,7 +27,7 @@ const head=(t,s)=>`<h1 class="ph">${t}</h1><p class="ps">${s}</p>`;
 const SEL=(l,w)=>`<span class="sel" style="min-width:${w||116}px">${l}${ico('chevdown',14)}</span>`;
 const stat=(t,v,f,i)=>`<div class="stat"><div class="srow"><div><div class="st">${t}</div><div class="sv">${v}</div></div><span class="sico">${i}</span></div><div class="sf">${f}</div></div>`;
 
-let OV=null,OV_LOADING=false,OV_ERR=null,CRS_TAB='all',CRS_Q='',CRS_SORT='new',ASG_TAB='all',ASG_Q='',ASG_SORT='due',ASG_CRS='all',QZ_TYPE='all',QZ_PROG='all',QZ_PRS='all',QZ_CRS='all',QZ_SORT='default',PROF_TAB='general',ADMIN_USERS=null,ADMIN_SEB=null,ADMIN_AUDIT=null,ADMIN_SEB_ERR=null;
+let OV=null,OV_LOADING=false,OV_ERR=null,CRS_TAB='all',CRS_Q='',CRS_SORT='new',ASG_TAB='all',ASG_Q='',ASG_SORT='due',ASG_CRS='all',QZ_TYPE='all',QZ_PROG='all',QZ_PRS='all',QZ_CRS='all',QZ_SORT='default',PROF_TAB='general',ADMIN_USERS=null,ADMIN_SIGNUP_ENABLED=false,ADMIN_SEB=null,ADMIN_AUDIT=null,ADMIN_SEB_ERR=null;
 const ovErrCard=(msg)=>`<div class="card" style="text-align:center;padding:32px 24px"><b style="color:var(--err)">${escH(msg||'Could not load data')}</b><p class="mut" style="margin:8px 0 16px">Check your connection and try again.</p><button class="pbtn" onclick="APP.refreshOverview()">Retry</button></div>`;
 
 const relTime=ms=>{
@@ -306,13 +306,15 @@ profile:()=>{
 
   let tabBody='';
   if(PROF_TAB==='activity'){
-    tabBody=`<div class="g2e2"><div>${recentActivityHTML(recent)}</div><div>${streakWidgetHTML(st)}</div></div>`;
+    const ch=(OV&&OV.contestHistory)||[];
+    const chHTML=`<div class="card" style="margin-top:16px"><h3>${ico('swords',17)} Contest participation</h3><div style="margin-top:10px">${ch.length?`<table><tr><th>Contest</th><th>Status</th><th>Score</th><th>Date</th></tr>${ch.map(x=>`<tr><td><a href="#contest/${escH(x.contestId)}" style="color:var(--tx);font-weight:600">${escH(x.title)}</a></td><td><span class="chip">${x.status==='done'?'Finished':'In progress'}</span></td><td><b>${x.score}</b></td><td class="mut">${x.finishedAt||x.startedAt?new Date(x.finishedAt||x.startedAt).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'—'}</td></tr>`).join('')}</table>`:'<div class="mut">No contest participation recorded yet.</div>'}</div></div>`;
+    tabBody=`<div class="g2e2"><div>${recentActivityHTML(recent)}${chHTML}</div><div>${streakWidgetHTML(st)}</div></div>`;
   }else if(PROF_TAB==='badges'){
     tabBody=`<div class="card"><h3>Achievements &amp; badges (${earnedCnt} / ${achs.length} earned)</h3><p class="mut" style="margin:4px 0 16px">Badges unlock automatically as you complete courses, quizzes, assignments, and streaks.</p><div class="g3">${achs.map(a=>`<div class="card" style="margin:0;background:var(--card2);opacity:${a.earned?1:.58};border-color:${a.earned?'var(--acc-bd)':'var(--bd)'}"><div class="row"><span style="color:${a.earned?'var(--acc)':'var(--mut)'}">${ico(a.icon||'award',20)}</span><span class="chip">${a.earned?'Earned':'Locked'}</span></div><b style="display:block;margin:10px 0 4px;font-size:15px">${escH(a.title)}</b><div class="mut">${escH(a.description)}</div></div>`).join('')}</div></div>`;
   }else if(PROF_TAB==='security'){
     tabBody=`<div class="card"><h3>Password &amp; security</h3><p class="mut" style="margin:4px 0 16px">Passwords are hashed with Argon2id. Changing your password signs out any other active sessions.</p><div class="g2e"><div><label class="mut" for="cp_cur">Current password</label><input id="cp_cur" type="password" class="li" style="margin-top:6px" placeholder="Current password"></div><div><label class="mut" for="cp_new">New password (6+ characters)</label><input id="cp_new" type="password" class="li" style="margin-top:6px" placeholder="New password"></div></div><div style="margin-top:16px"><button class="pbtn" onclick="APP.changePassword()">Update password</button></div></div>`;
   }else if(isAdmin&&PROF_TAB==='admin'){
-    tabBody=`<div class="card"><h3>User &amp; role management</h3><p class="mut" style="margin:4px 0 16px">Manage registered user roles across BMSCE LMS.</p>${ADMIN_USERS?`<div style="overflow-x:auto"><table><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Change role</th></tr>${ADMIN_USERS.map(u=>`<tr><td>#${u.id}</td><td><b>${escH(u.name)}</b></td><td>${escH(u.email)}</td><td><span class="chip">${escH(u.role)}</span></td><td><select class="sel" style="width:126px;height:34px" onchange="APP.adminSetRole(${u.id},this.value)" ${u.id===USER_OBJ().id?'disabled':''}>${['student','faculty','admin'].map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></td></tr>`).join('')}</table></div>`:'<p class="mut">Loading users…</p>'}</div>`;
+    tabBody=`<div class="card"><h3>Public signup control</h3><div class="row" style="margin-top:10px;gap:12px;flex-wrap:wrap"><div><b>Public registration is ${ADMIN_SIGNUP_ENABLED?'enabled':'disabled'}</b><div class="mut" style="margin-top:3px">When disabled, only administrator-created accounts can sign in.</div></div><button class="${ADMIN_SIGNUP_ENABLED?'vbtn':'pbtn'}" onclick="APP.adminToggleSignup(${ADMIN_SIGNUP_ENABLED?'false':'true'})">${ADMIN_SIGNUP_ENABLED?'Disable public signup':'Enable public signup'}</button></div></div><div class="card"><h3>User &amp; role management</h3><p class="mut" style="margin:4px 0 16px">Manage registered user roles across BMSCE LMS.</p>${ADMIN_USERS?`<div style="overflow-x:auto"><table><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Change role</th></tr>${ADMIN_USERS.map(u=>`<tr><td>#${u.id}</td><td><b>${escH(u.name)}</b></td><td>${escH(u.email)}</td><td><span class="chip">${escH(u.role)}</span></td><td><select class="sel" style="width:126px;height:34px" onchange="APP.adminSetRole(${u.id},this.value)" ${u.id===USER_OBJ().id?'disabled':''}>${['student','faculty','admin'].map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></td></tr>`).join('')}</table></div>`:'<p class="mut">Loading users…</p>'}</div>`;
   }else if(isAdmin&&PROF_TAB==='seb'){
     const sebData=ADMIN_SEB;
     const logs=(ADMIN_AUDIT&&ADMIN_AUDIT.logs)||[];
@@ -369,7 +371,7 @@ function showModal(html,maxW='560px'){
 
 window.APP={
   get overview(){return OV},
-  clearOverview(){OV=null;OV_LOADING=false;OV_ERR=null;ADMIN_USERS=null;ADMIN_SEB=null;ADMIN_AUDIT=null;ADMIN_SEB_ERR=null;syncHeaderStats()},
+  clearOverview(){OV=null;OV_LOADING=false;OV_ERR=null;ADMIN_USERS=null;ADMIN_SIGNUP_ENABLED=false;ADMIN_SEB=null;ADMIN_AUDIT=null;ADMIN_SEB_ERR=null;syncHeaderStats()},
   async refreshOverview(silent=false){
     if(!TOK.get()||!window.api)return;
     OV_LOADING=true;
@@ -532,6 +534,7 @@ window.APP={
     const newPassword=document.getElementById('cp_new').value;
     const r=await api('POST','/auth/password',{currentPassword,newPassword});
     if(!r.ok)return window.CT&&CT.toast(r.data.error||'Could not change password');
+    if(r.data&&r.data.user){try{localStorage.setItem('lmsUser',JSON.stringify(r.data.user))}catch(e){}}
     document.getElementById('cp_cur').value='';
     document.getElementById('cp_new').value='';
     window.CT&&CT.toast('Password updated');
@@ -539,7 +542,16 @@ window.APP={
 
   async loadAdminUsers(){
     const r=await api('GET','/admin/users');
-    if(r.ok&&r.data){ADMIN_USERS=r.data.users;render()}
+    if(r.ok&&r.data){ADMIN_USERS=r.data.users;ADMIN_SIGNUP_ENABLED=Boolean(r.data.publicSignupEnabled);render()}
+  },
+
+  async adminToggleSignup(enabled){
+    const r=await api('PATCH','/admin/settings',{publicSignupEnabled:Boolean(enabled)});
+    if(!r.ok)return window.CT&&CT.toast(r.data.error||'Could not update signup setting');
+    ADMIN_SIGNUP_ENABLED=Boolean(r.data.publicSignupEnabled);
+    if(window.AUTH)AUTH.publicSignupEnabled=ADMIN_SIGNUP_ENABLED;
+    window.CT&&CT.toast(`Public signup ${ADMIN_SIGNUP_ENABLED?'enabled':'disabled'}`);
+    render();
   },
 
   async adminSetRole(uid,role){
@@ -641,13 +653,11 @@ window.APP={
       ['Quizzes','quizzes','Technical assessments'],
       ['Assigned problems','problems','Algorithmic topic catalogue'],
       ['Contests','contests','Coding contests'],
-      ['SEE A to K Section January 2027','contest/see3-ak-jan2027','02 Jan 2027 · 08:30 AM IST · 6 problems'],
-      ['SEE L to V Section January 2027','contest/see3-lv-jan2027','02 Jan 2027 · 11:15 AM IST · 6 problems'],
-      ['CIE 3 L to V Section January 2027','contest/cie3-lv-jan2027','19 Jan 2027 · 6 problems'],
-      ['CIE 3 A to K Section December 2026','contest/cie3-ak','19 Dec 2026 · 4 problems'],
-      ['CIE 3 L to V Section December 2026','contest/cie3-lv','19 Dec 2026 · 4 problems'],
-      ['CIE 2 A to K Section December 2026','contest/cie2','05 Dec 2026 · 4 problems'],
-      ['CIE 1 5C 5P 4th NOV 2026','contest/cie1','04 Nov 2026 · 6 problems'],
+      ['CCO SEE L to V Section January 2027','contest/see3-lv-jan2027','02 Jan 2027, 11:15 am IST · 6 problems'],
+      ['CCO CIE 3 L to V Section December 2026','contest/cie3-lv','19 Dec 2026, 09:00 am · 4 problems'],
+      ['CCO CIE 2 L to V Section December 2026','contest/cie2','05 Dec 2026, 11:15 am · 4 problems'],
+      ['CIE 1 5K 5U 5O 2nd NOV 2026','contest/cie1','02 Nov 2026, 03:10 pm · 6 problems'],
+      ['CIE 1 Dummy','contest/dummy','22 Oct 2026, 09:50 am · 5 problems'],
       ['My submissions','submissions','Submission history and code'],
       ['Leaderboard','leaderboard','Department XP rankings'],
       ['My profile','profile','Account details, badges and sign out']
@@ -694,17 +704,35 @@ window.APP={
 };
 
 const COLL=new Set();
+const RAIL_PRIMARY=new Set(['dashboard','courses','join','assignments','quizzes','session','problems','contests','submissions']);
 function sideHTML(act,r){
-  const L=n=>`<a href="#${n[0]}" class="${n[0]==act?'on':''}">${ico(n[2],19)}<span>${n[1].replace('&','&amp;')}</span></a>`;
-  return`<div class="logo" onclick="location.hash='dashboard'" style="cursor:pointer"><i>${ico('codexml',19)}</i><span>BMSCE LMS</span></div><nav class="snav">`+
-    TOP.map(L).join('')+
+  const L=(n,isFoot=false)=>{
+    const cls=[n[0]==act?'on':'',(!isFoot&&!RAIL_PRIMARY.has(n[0]))?'rail-sec':''].filter(Boolean).join(' ');
+    const lbl=escH(n[1]);
+    return`<a href="#${n[0]}" class="${cls}" title="${lbl}" aria-label="${lbl}">${ico(n[2],19)}<span>${lbl}</span></a>`;
+  };
+  const moreIco=`<svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>`;
+  return`<div class="logo" onclick="location.hash='dashboard'" style="cursor:pointer" title="BMSCE LMS"><i>${ico('codexml',19)}</i><span>BMSCE LMS</span></div><nav class="snav">`+
+    TOP.map(n=>L(n,false)).join('')+
     NAV.map(g=>{
       const open=!COLL.has(g[0]);
-      return`<div class="grp" onclick="toggleGrp('${g[0]}')"><span>${g[0].replace('&','&amp;')}</span><span class="chv ${open?'':'cl'}">${ico('up',13)}</span></div>`+(open?g[1].map(L).join(''):'');
+      return`<div class="grp" onclick="toggleGrp('${g[0]}')"><span>${g[0].replace('&','&amp;')}</span><span class="chv ${open?'':'cl'}">${ico('up',13)}</span></div>`+(open?g[1].map(n=>L(n,false)).join(''):'');
     }).join('')+
-    `</nav><div class="sfoot">${L(['profile','My profile','user']).replace(`class="${'profile'==act?'on':''}"`,`class="${r=='profile'?'on':''}"`)}</div>`;
+    `<div class="rail-div" aria-hidden="true"></div><button type="button" class="rail-more" onclick="APP.toggleSidebar(false)" title="Show all navigation" aria-label="Show all navigation">${moreIco}</button>`+
+    `</nav><div class="sfoot">${L(['profile','My profile','user'],true).replace(`class="${'profile'==act?'on':''}"`,`class="${r=='profile'?'on':''}"`)}</div>`;
 }
 window.toggleGrp=g=>{COLL.has(g)?COLL.delete(g):COLL.add(g);const r=(window.ROUTE||'dashboard').split('/')[0];side.innerHTML=sideHTML(r=='contest'?'contests':r,r)};
+APP.toggleSidebar=force=>{
+  const next=typeof force==='boolean'?force:!document.body.classList.contains('col');
+  document.body.classList.toggle('col',next);
+  const btn=document.getElementById('tg');
+  if(btn){
+    btn.setAttribute('aria-expanded',next?'false':'true');
+    const lbl=next?'Expand sidebar':'Collapse sidebar';
+    btn.title=lbl;
+    btn.setAttribute('aria-label',lbl);
+  }
+};
 
 APP.getTheme=()=>{try{return localStorage.getItem('lmsTheme')==='dark'?'dark':'light'}catch(e){return'light'}};
 APP.applyTheme=t=>{
@@ -726,12 +754,25 @@ APP.toggleTheme=()=>{
 document.querySelector('header').innerHTML=`<button class="hamb" onclick="document.body.classList.toggle('nav-open')" aria-label="Menu">${ico('menu',20)}</button><div class="search" onclick="APP.openSearch()" style="cursor:pointer"><span class="sl">${ico('search',16)} <span class="sl-tx">Search courses, problems, pages</span></span><kbd>${KBD_KEY}</kbd></div><div class="sp"></div><span class="pill o" id="hdrStreak" title="Current streak" style="cursor:pointer" onclick="location.hash='problems'">${ico('flame',15)} 0-day streak</span><span class="pill y" id="hdrXp" title="Total XP" style="cursor:pointer" onclick="location.hash='leaderboard'">${ico('staro',15)} 0 XP</span><span class="hi" id="themeBtn" style="cursor:pointer" onclick="APP.toggleTheme()" title="Toggle theme">${ico(APP.getTheme()==='light'?'sun':'moon',18)}</span><span class="bell" style="cursor:pointer" onclick="APP.notif()" title="Notifications">${ico('bell',18)}<b id="hdrBellCnt" style="display:none">0</b></span><div class="hav-w" id="havw"><button type="button" class="hav" id="hav" onclick="APP.toggleUserMenu(event)">${AV_HTML()}</button></div>`;
 APP.applyTheme(APP.getTheme());
 
+APP.openShortcuts=()=>{
+  const rows=[
+    [KBD_KEY,'Search courses, problems, pages'],
+    ['Ctrl Enter','Run sample tests (Contest Arena)'],
+    ['Ctrl Shift Enter','Submit solution (Contest Arena)'],
+    ['Ctrl [ / ]','Previous / Next problem (Contest Arena)'],
+    ['Esc','Close dialogs and menus']
+  ];
+  showModal(`<div class="a2mh"><b>Keyboard shortcuts</b><button class="a2ib" onclick="this.closest('.mdl2').remove()">✕</button></div><div style="margin-top:8px">${rows.map(r=>`<div class="act" style="padding:10px 4px"><span>${escH(r[1])}</span><kbd>${escH(r[0])}</kbd></div>`).join('')}</div>`,'440px');
+};
 APP.toggleUserMenu=e=>{
   e&&e.stopPropagation();
   const ex=document.getElementById('umenu');if(ex){ex.remove();return}
   const w=document.getElementById('havw');if(!w)return;
+  const kbdIco=`<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15h8"/></svg>`;
+  const userIco=`<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>`;
+  const outIco=`<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`;
   const m=document.createElement('div');m.id='umenu';m.className='umenu';
-  m.innerHTML=`<div class="um-h"><b>${escH(NAME())}</b><small>${escH(EMAIL())}</small><small style="color:var(--acc);margin-top:2px">${escH(ROLE_LABEL())}</small></div><a class="um-r" href="#profile" onclick="document.getElementById('umenu').remove()">${ico('user',15)} My profile</a><button type="button" class="um-r" onclick="document.getElementById('umenu').remove();APP.notif()">${ico('bell',15)} Notifications</button><button type="button" class="um-r" onclick="document.getElementById('umenu').remove();APP.openSearch()">${ico('search',15)} Search (${KBD_KEY})</button><button type="button" class="um-r" style="color:var(--err)" onclick="document.getElementById('umenu').remove();AUTH.out()">⎋ Sign out</button>`;
+  m.innerHTML=`<div class="um-h"><b title="${escH(NAME())}">${escH(NAME())}</b><small title="${escH(EMAIL())}">${escH(EMAIL())}</small><span class="um-role">${escH(ROLE_LABEL())}</span></div><div class="um-sec"><a class="um-r" href="#profile" onclick="document.getElementById('umenu').remove()">${userIco}<span>Profile &amp; settings</span></a><button type="button" class="um-r" onclick="document.getElementById('umenu').remove();APP.openShortcuts()">${kbdIco}<span>Keyboard shortcuts</span></button></div><div class="um-sec um-sec-end"><button type="button" class="um-r um-out" onclick="document.getElementById('umenu').remove();AUTH.out()">${outIco}<span>Log out</span></button></div>`;
   w.appendChild(m);
 };
 document.addEventListener('click',e=>{const m=document.getElementById('umenu');if(m&&!e.target.closest('#havw'))m.remove()});
@@ -742,10 +783,11 @@ function render(){
   if(!location.hash)history.replaceState(null,'','#'+full);
   let pathPart=full.split('?')[0];
   if(!au&&!/^(landing|login|signup|forgot|reset)$/.test(pathPart)){
-    if(full&&full!=='dashboard'){try{sessionStorage.setItem('lmsNext',full)}catch(e){}full='login';pathPart='login';history.replaceState(null,'','#login')}
+    if(full&&full!=='dashboard'&&full!=='change-password'){try{sessionStorage.setItem('lmsNext',full)}catch(e){}full='login';pathPart='login';history.replaceState(null,'','#login')}
+    else if(full==='change-password'){full='login';pathPart='login';history.replaceState(null,'','#login')}
     else{full='landing';pathPart='landing';history.replaceState(null,'','#landing')}
   }
-  if(au&&/^(login|signup|forgot)$/.test(pathPart)){full='dashboard';pathPart='dashboard';history.replaceState(null,'','#dashboard')}
+  if(au&&/^(login|signup|forgot|change-password)$/.test(pathPart)){full='dashboard';pathPart='dashboard';history.replaceState(null,'','#dashboard')}
   const r=pathPart.split('/')[0],act=r=='contest'?'contests':r=='quiz'?'quizzes':r;window.ROUTE=pathPart;
   const isArena=/\/arena$/.test(pathPart);
   const isSq=/^quiz\//.test(pathPart);
@@ -761,7 +803,8 @@ function render(){
   scrollTo(0,0);
   if(window.afterRender)afterRender(pathPart);
 }
-document.getElementById('tg').onclick=()=>document.body.classList.toggle('col');
+const tgBtn=document.getElementById('tg');
+if(tgBtn){tgBtn.setAttribute('aria-expanded','true');tgBtn.title='Collapse sidebar';tgBtn.setAttribute('aria-label','Collapse sidebar');tgBtn.onclick=()=>APP.toggleSidebar()}
 addEventListener('hashchange',render);
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&TOK.get()&&!document.body.classList.contains('arenaMode')&&!document.body.classList.contains('quizMode')){e.preventDefault();APP.openSearch()}});
 document.addEventListener('click',e=>{

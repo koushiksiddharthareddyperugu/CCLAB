@@ -57,13 +57,18 @@ T('invalid json 400',(await call('POST','/api/auth/login','{bad')).s===400);
 T('non-object json ok',[400,401].includes((await call('POST','/api/auth/login','[1,2]')).s));
 T('huge body rejected',[413,0].includes((await call('POST','/api/auth/login',{email:'x',password:'y'.repeat(400000)})).s));
 T('unknown api 404',(await call('GET','/api/nope')).s===404);T('wrong method 405',(await call('DELETE','/api/health')).s===405);
-let r=await call('POST','/api/auth/login',{email:'rishitha@bmsce.ac.in',password:'wrong'});T('wrong pw 401',r.s===401);
-r=await call('POST','/api/auth/login',{email:'rishitha@bmsce.ac.in',password:'Student@123'});T('demo login',r.s===200&&r.j.token&&r.j.user.name==='Muddam Rishitha');const tok=r.j.token;
+T('old student removed (401)',(await call('POST','/api/auth/login',{email:'rishitha@bmsce.ac.in',password:'Student@123'})).s===401);
+let r=await call('POST','/api/auth/login',{email:'koushiksiddhartha.cs24@bmsce.ac.in',password:'wrong'});T('wrong pw 401',r.s===401);
+r=await call('POST','/api/auth/login',{email:'koushiksiddhartha.cs24@bmsce.ac.in',password:'cc@12345'});T('student direct login',r.s===200&&r.j.token&&r.j.user.name==='Perugu Koushik Siddhartha Reddy'&&r.j.user.mustChangePassword===false);const tok=r.j.token;
+T('direct access to /api/lms/overview 200',(await call('GET','/api/lms/overview',undefined,tok)).s===200);
+T('public signup disabled by default 403',(await call('POST','/api/auth/register',{name:'A',email:'a@b.co',password:'123456'})).s===403);
+const admLogin=await call('POST','/api/auth/login',{email:'admin@bmsce.ac.in',password:'Admin@123'});T('admin login ok',admLogin.s===200&&admLogin.j.user.role==='admin');
+T('admin enables public signup',(await call('PATCH','/api/admin/settings',{publicSignupEnabled:true},admLogin.j.token)).s===200);
 T('register short pw',(await call('POST','/api/auth/register',{name:'A',email:'a@b.co',password:'123'})).s===400);
 T('register bad email',(await call('POST','/api/auth/register',{name:'A',email:'nope',password:'123456'})).s===400);
 r=await call('POST','/api/auth/register',{name:'Test <b>User</b>',email:'t1@x.com',password:'secret1'});T('register ok',r.s===200&&r.j.token);
 T('register duplicate 409',(await call('POST','/api/auth/register',{name:'A',email:'T1@x.com',password:'secret1'})).s===409);
-T('/me',(await call('GET','/api/me',undefined,tok)).j.user.email==='rishitha@bmsce.ac.in');
+T('/me',(await call('GET','/api/me',undefined,tok)).j.user.email==='koushiksiddhartha.cs24@bmsce.ac.in');
 for(let i=0;i<9;i++)await call('POST','/api/auth/login',{email:'zz@zz.com',password:'bad'});T('login throttled 429',(await call('POST','/api/auth/login',{email:'zz@zz.com',password:'bad'})).s===429);
 /* contest flow */
 const CP='/api/contests/cie1';
@@ -152,7 +157,7 @@ const lvStart=Date.parse('2027-01-02T11:15:00+05:30'),lvEnd=Date.parse('2027-01-
 const akC=clist.j.contests.find(c=>c.id==='see3-ak-jan2027'),lvC=clist.j.contests.find(c=>c.id==='see3-lv-jan2027'),cieJan=clist.j.contests.find(c=>c.id==='cie3-lv-jan2027');
 T('contest list has see3-ak-jan2027, see3-lv-jan2027 (02 Jan 2027 IST) & cie3-lv-jan2027 (19 Jan 2027) with 6 problems & 150 min',
   akC&&akC.title==='SEE A to K Section January 2027'&&akC.problems===6&&akC.durationMs===9000000&&akC.info.schedule.starts==='02 Jan 2027, 08:30 am'&&akC.info.schedule.ends==='02 Jan 2027, 11:00 am'&&akC.info.schedule.startsAtMs===akStart&&akC.info.schedule.endsAtMs===akEnd&&
-  lvC&&lvC.title==='SEE L to V Section January 2027'&&lvC.problems===6&&lvC.durationMs===9000000&&lvC.info.schedule.starts==='02 Jan 2027, 11:15 am'&&lvC.info.schedule.ends==='02 Jan 2027, 01:45 pm'&&lvC.info.schedule.startsAtMs===lvStart&&lvC.info.schedule.endsAtMs===lvEnd&&(lvStart-akEnd)===900000&&
+  lvC&&lvC.title==='CCO SEE L to V Section January 2027'&&lvC.problems===6&&lvC.durationMs===9000000&&lvC.info.schedule.starts==='02 Jan 2027, 11:15 am'&&lvC.info.schedule.ends==='02 Jan 2027, 01:45 pm'&&lvC.info.schedule.startsAtMs===lvStart&&lvC.info.schedule.endsAtMs===lvEnd&&(lvStart-akEnd)===900000&&
   cieJan&&cieJan.title==='CIE 3 L to V Section January 2027'&&cieJan.problems===6&&cieJan.durationMs===9000000&&cieJan.info.schedule.starts==='19 Jan 2027, 02:00 pm');
 process.env.LMS_TEST_NOW_MS=String(Date.parse('2027-01-02T08:00:00+05:30'));
 T('SEE A-K & L-V blocked before start time (08:00 AM IST)',(await call('POST','/api/contests/see3-ak-jan2027/enter',{},t3)).s===403&&(await call('POST','/api/contests/see3-lv-jan2027/enter',{},t3)).s===403&&(await call('POST','/api/quizzes/see3-ak-jan2027/start',{attemptKey:'standalone'},t3)).s===403);
@@ -171,7 +176,7 @@ x=await call('POST','/api/contests/see3-ak-jan2027/problems/F/submit',{language:
 process.env.LMS_TEST_NOW_MS=String(akEnd+5*60000);
 T('SEE A-K closed & submissions rejected during 15m gap (11:05 AM IST); L-V not open yet',(await call('POST','/api/contests/see3-ak-jan2027/problems/A/submit',{language:'PYTHON',code:'print(0)'},t3)).s===403&&(await call('POST','/api/quizzes/see3-ak-jan2027/submit',{attemptKey:'standalone',answers:[]},t3)).s===403&&(await call('POST','/api/contests/see3-lv-jan2027/enter',{},t3)).s===403);
 process.env.LMS_TEST_NOW_MS=String(lvStart);
-r=await call('POST','/api/contests/see3-lv-jan2027/enter',{},t3);T('SEE L-V Jan 2027 entered at 11:15 AM IST: problems A-F, 150 min',r.s===200&&r.j.problems.map(p=>p.id).join('')==='ABCDEF'&&r.j.contest.durationMs===9000000&&r.j.attempt.timeLeftMs===9000000&&r.j.contest.title==='SEE L to V Section January 2027');
+r=await call('POST','/api/contests/see3-lv-jan2027/enter',{},t3);T('SEE L-V Jan 2027 entered at 11:15 AM IST: problems A-F, 150 min',r.s===200&&r.j.problems.map(p=>p.id).join('')==='ABCDEF'&&r.j.contest.durationMs===9000000&&r.j.attempt.timeLeftMs===9000000&&r.j.contest.title==='CCO SEE L to V Section January 2027');
 x=await call('POST','/api/quizzes/see3-lv-jan2027/start',{attemptKey:'standalone'},t3);T('SEE L-V Jan 2027 paired quiz has 20 questions',x.s===200&&x.j.questions.length===20,x.j);
 process.env.LMS_TEST_NOW_MS=String(lvEnd-15*60000);
 T('SEE L-V countdown shows exact 15m left at 01:30 PM IST',(await call('GET','/api/contests/see3-lv-jan2027',undefined,t3)).j.attempt.timeLeftMs===15*60000);
@@ -205,7 +210,8 @@ lb=await call('GET',CP+'/leaderboard',undefined,tok);var lb;T('leaderboard has y
 x=await call('GET','/api/submissions',undefined,tok);T('submission history from DB',x.j.rows.length>=7&&x.j.rows[0].verdict&&x.j.total===x.j.rows.length,x.j.total);
 const sid=x.j.rows[0].id;x=await call('GET','/api/submissions/'+sid,undefined,tok);T('view own submission code',typeof x.j.code==='string');
 x=await call('GET','/api/submissions/'+sid,undefined,users[0]);T("cannot view others' code 404",x.s===404);
-await reset();await call('POST',CP+'/enter',{},tok);db.prepare("UPDATE attempts SET started_at=? WHERE contest_id='cie1' AND user_id=1").run(Date.now()-6700e3);
+const koushikId=db.prepare("SELECT id FROM users WHERE email='koushiksiddhartha.cs24@bmsce.ac.in'").get().id;
+await reset();await call('POST',CP+'/enter',{},tok);db.prepare("UPDATE attempts SET started_at=? WHERE contest_id='cie1' AND user_id=?").run(Date.now()-6700e3,koushikId);
 x=await run('A','PYTHON',PY.A);T('timer expiry enforced server-side',x.s===403&&/ended/.test(x.j.error),x);
 r=await call('GET',CP,undefined,tok);T('expired attempt auto-marked done',r.j.attempt.status==='done');
 T('dummy contest archived cannot enter',(await call('POST','/api/contests/dummy/enter',{},tok)).s===403);

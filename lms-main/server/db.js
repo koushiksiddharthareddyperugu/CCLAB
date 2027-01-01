@@ -39,14 +39,14 @@ function backupDatabase(reason) {
 
 db.exec(`PRAGMA journal_mode=WAL;PRAGMA busy_timeout=5000;PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT);
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password_hash TEXT,role TEXT NOT NULL DEFAULT 'student' CHECK(role IN ('student','faculty','admin')),profile_picture TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,google_id TEXT,email_verified INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password_hash TEXT,role TEXT NOT NULL DEFAULT 'student' CHECK(role IN ('student','faculty','admin')),profile_picture TEXT,must_change_password INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,google_id TEXT,email_verified INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS oauth_states(state TEXT PRIMARY KEY,nonce TEXT NOT NULL,code_verifier TEXT NOT NULL,expires_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS contests(id TEXT PRIMARY KEY,title TEXT,duration_ms INTEGER,max_subs INTEGER,participants INTEGER,status TEXT DEFAULT 'live',info_json TEXT,seb_required INTEGER NOT NULL DEFAULT 1,seb_config_json TEXT);
+CREATE TABLE IF NOT EXISTS contests(id TEXT PRIMARY KEY,title TEXT,duration_ms INTEGER,max_subs INTEGER,participants INTEGER,status TEXT DEFAULT 'live',info_json TEXT,seb_required INTEGER NOT NULL DEFAULT 1,seb_config_json TEXT,listed INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS problems(contest_id TEXT,id TEXT,ord INTEGER,title TEXT,level TEXT,points INTEGER,description TEXT,input_fmt TEXT,output_fmt TEXT,constraints TEXT,time_limit_ms INTEGER,memory_mb INTEGER DEFAULT 256,meta_json TEXT,PRIMARY KEY(contest_id,id));
 CREATE TABLE IF NOT EXISTS tests(id INTEGER PRIMARY KEY,contest_id TEXT,problem_id TEXT,kind TEXT,idx INTEGER,input TEXT,expected TEXT,explanation TEXT);
 CREATE INDEX IF NOT EXISTS ix_tests ON tests(contest_id,problem_id,kind,idx);
 CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,contest_id TEXT NOT NULL,status TEXT NOT NULL,started_at INTEGER,finished_at INTEGER,score_override INTEGER,UNIQUE(user_id,contest_id));
-CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,contest_id TEXT NOT NULL,problem_id TEXT NOT NULL,language TEXT,code TEXT,verdict TEXT,passed INTEGER,total INTEGER,time_ms INTEGER,created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,contest_id TEXT NOT NULL,problem_id TEXT NOT NULL,language TEXT,code TEXT,verdict TEXT,passed INTEGER,total INTEGER,time_ms INTEGER,source TEXT NOT NULL DEFAULT 'contest',problem_title TEXT,contest_title TEXT,created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_sub ON submissions(user_id,contest_id,problem_id);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,attempt_id INTEGER NOT NULL,type TEXT,note TEXT,created_at INTEGER NOT NULL);`);
 
@@ -55,11 +55,15 @@ const addCol = (tbl, col, def) => { try { db.exec(`ALTER TABLE ${tbl} ADD COLUMN
 addCol('contests', 'info_json', 'TEXT');
 addCol('contests', 'seb_required', 'INTEGER NOT NULL DEFAULT 1');
 addCol('contests', 'seb_config_json', 'TEXT');
+addCol('contests', 'listed', 'INTEGER NOT NULL DEFAULT 1');
 // Enforce mandatory SEB on all existing contests without altering IDs, titles, schedules, or attempts
 try { db.exec('UPDATE contests SET seb_required=1 WHERE seb_required IS NULL OR seb_required<>1'); } catch (e) {}
 addCol('problems', 'memory_mb', 'INTEGER DEFAULT 256');
 addCol('problems', 'meta_json', 'TEXT');
 addCol('tests', 'explanation', 'TEXT');
+addCol('submissions', 'source', "TEXT NOT NULL DEFAULT 'contest'");
+addCol('submissions', 'problem_title', 'TEXT');
+addCol('submissions', 'contest_title', 'TEXT');
 addCol('users', 'google_id', 'TEXT');
 addCol('users', 'email_verified', 'INTEGER DEFAULT 0');
 // Users table v2: password_hash / role / profile_picture / updated_at
@@ -67,6 +71,8 @@ addCol('users', 'password_hash', 'TEXT');
 addCol('users', 'role', "TEXT NOT NULL DEFAULT 'student' CHECK(role IN ('student','faculty','admin'))");
 addCol('users', 'profile_picture', 'TEXT');
 addCol('users', 'updated_at', 'INTEGER');
+addCol('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
+db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('public_signup_enabled','0')").run();
 {
   // Non-destructive data migration from the legacy salt/hash (scrypt) and avatar_url columns.
   const cols = new Set(db.prepare('PRAGMA table_info(users)').all().map(c => c.name));
@@ -220,6 +226,7 @@ function buildContestInfo(c) {
     subtitle: c.subtitle || 'Competitive · Competitive Coding',
     description: c.description || c.title,
     dateLabel: `${dt}, ${st}`,
+    cardDate: c.cardDate || null,
     date: dt,
     tags: c.tags || ['Course', 'Proctored', 'ICPC'],
     schedule: {
@@ -328,20 +335,23 @@ async function seed() {
       if (cie2) insertFolderContest(cie2);
 
       // Seed CIE 1
+      const cie1Title = 'CIE 1 5K 5U 5O 2nd NOV 2026';
       const cie1Info = buildContestInfo({
         id: 'cie1',
-        title: CONTEST.title,
-        date: '04 Nov 2026',
-        startTime: '12:10 pm',
-        endTime: '02:00 pm',
-        regCloseTime: '12:40 pm',
+        title: cie1Title,
+        date: '02 Nov 2026',
+        startTime: '03:10 pm',
+        endTime: '05:00 pm',
+        regCloseTime: '03:40 pm',
+        cardDate: '02 Nov 2026, 03:10 pm',
         durationMinutes: 110,
-        subtitle: 'Competitive · Competitive Coding',
-        description: CONTEST.title,
+        subtitle: 'Competitive · ICPC · Competitive Coding',
+        description: 'CIE 1 5K 5U 5O section 2nd NOV 2026',
+        tags: ['Course', 'Proctored'],
         proctoring: 'STANDARD',
         access: 'COURSE ONLY'
       });
-      ic.run(CONTEST.id, CONTEST.title, CONTEST.duration_ms, CONTEST.max_subs, CONTEST.participants, 'ended', JSON.stringify(cie1Info));
+      ic.run(CONTEST.id, cie1Title, 6600000, CONTEST.max_subs, 200, 'ended', JSON.stringify(cie1Info));
       const cie1Shapes = { A: 'list', B: 'list', C: 'queries', D: 'list', E: 'list', F: 'list' };
       PROBLEMS.forEach((p, o) => {
         const stMap = starters.forShape(cie1Shapes[p.id] || 'list');
@@ -373,14 +383,18 @@ async function seed() {
         startTime: '09:50 am',
         endTime: '11:50 am',
         regCloseTime: '10:20 am',
+        cardDate: '22 Oct 2026, 09:50 am',
         durationMinutes: 120,
-        subtitle: 'Competitive · Competitive Coding',
+        subtitle: 'Competitive · ICPC · Competitive Coding',
         description: 'CIE 1 CCO',
-        tags: ['Course', 'Code', 'Proctored', 'ICPC'],
+        tags: ['Course', 'Code', 'Proctored'],
         proctoring: 'BASIC',
         access: 'COURSE ONLY'
       });
       ic.run('dummy', 'CIE 1 Dummy', 7200000, 5, 0, 'archived', JSON.stringify(dummyInfo));
+
+      // Keep only the 5 specified contests listed on the public contest listing
+      db.exec("UPDATE contests SET listed=CASE WHEN id IN ('see3-lv-jan2027','cie3-lv','cie2','cie1','dummy') THEN 1 ELSE 0 END");
 
       db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run('seed', SEED_VERSION);
     });
@@ -403,21 +417,24 @@ async function seed() {
   }
 
   const tNow = Date.now();
-  const stuPw = process.env.DEMO_STUDENT_PASSWORD || 'Student@123';
+  const initStuPw = process.env.INITIAL_STUDENT_PASSWORD || 'cc@12345';
   const facPw = process.env.FACULTY_PASSWORD || 'Faculty@123';
   const admPw = process.env.ADMIN_PASSWORD || 'Admin@123';
-  const demoUsers = [
-    ['Muddam Rishitha', 'rishitha@bmsce.ac.in', stuPw, 'student'],
-    ['Student Demo', 'student@bmsce.ac.in', stuPw, 'student'],
-    ['Prof. Shravya A R', 'faculty@bmsce.ac.in', facPw, 'faculty'],
-    ['Admin BMSCE', 'admin@bmsce.ac.in', admPw, 'admin']
+  const seedUsers = [
+    ['Perugu Koushik Siddhartha Reddy', 'koushiksiddhartha.cs24@bmsce.ac.in', initStuPw, 'student', 0],
+    ['Rakesh', 'rakeshps.cs24@bmsce.ac.in', initStuPw, 'student', 0],
+    ['Asam Nishith Reddy', 'asamsai.cs24@bmsce.ac.in', initStuPw, 'student', 0],
+    ['Nanga Rithya', 'nangarithya.cs24@bmsce.ac.in', initStuPw, 'student', 0],
+    ['Dhanush', 'dhanush.cs24@bmsce.ac.in', initStuPw, 'student', 0],
+    ['Prof. Shravya A R', 'faculty@bmsce.ac.in', facPw, 'faculty', 0],
+    ['Admin BMSCE', 'admin@bmsce.ac.in', admPw, 'admin', 0]
   ];
-  for (const [uname, uemail, upw, urole] of demoUsers) {
+  for (const [uname, uemail, upw, urole, uMustChange] of seedUsers) {
     const existing = db.prepare('SELECT id,password_hash,role FROM users WHERE email=?').get(uemail);
     if (!existing) {
       const ph = hashPasswordSync(upw);
-      db.prepare('INSERT INTO users(name,email,password_hash,role,created_at,updated_at) VALUES(?,?,?,?,?,?)')
-        .run(uname, uemail, ph, urole, tNow, tNow);
+      db.prepare('INSERT INTO users(name,email,password_hash,role,must_change_password,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
+        .run(uname, uemail, ph, urole, uMustChange, tNow, tNow);
     } else {
       if (!existing.password_hash) {
         db.prepare('UPDATE users SET password_hash=?,role=?,updated_at=? WHERE id=?')
@@ -708,5 +725,7 @@ module.exports = {
   parseIstLabelMs,
   formatWaitDuration,
   getContestWindowState,
-  buildContestInfo
+  buildContestInfo,
+  backupDatabase,
+  DB_FILE
 };

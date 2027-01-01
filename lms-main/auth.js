@@ -12,19 +12,65 @@ const SECT=[['approach','Our approach','AI that assists. People who decide.',[['
 const toast=m=>window.CT&&CT.toast(m);
 
 window.SEB_JS_PROOF=null;window.SEB_TOKEN=null;
-function captureSebJsKeys(){
-  try{
-    if(window.SafeExamBrowser&&window.SafeExamBrowser.security&&typeof window.SafeExamBrowser.security.updateKeys==='function'){
-      window.SafeExamBrowser.security.updateKeys((ck,bek)=>{
-        window.SEB_JS_PROOF={ck:ck||'',bek:bek||'',url:location.href.split('#')[0]};
+const SEB_JS_TIMEOUT_MS=1200;
+const SEB_PROTECTED_RE=/^\/(contests|quizzes)(\/|$)/;
+let _sebJsInflight=null,_sebJsReadyUrl='';
+const sebPageUrl=()=>((typeof location!=='undefined'&&location.href)||'').split('#')[0];
+const hasSebJsApi=()=>Boolean(window.SafeExamBrowser&&window.SafeExamBrowser.security&&typeof window.SafeExamBrowser.security.updateKeys==='function');
+function captureSebJsKeys(opts={}){
+  const timeoutMs=Number.isFinite(opts.timeoutMs)&&opts.timeoutMs>0?opts.timeoutMs:SEB_JS_TIMEOUT_MS;
+  const url=sebPageUrl();
+  if(!hasSebJsApi())return Promise.resolve(null);
+  return new Promise(resolve=>{
+    let settled=false;
+    const finish=val=>{if(settled)return;settled=true;clearTimeout(timer);resolve(val)};
+    const timer=setTimeout(()=>finish(null),timeoutMs);
+    try{
+      const ret=window.SafeExamBrowser.security.updateKeys((ck,bek)=>{
+        const cleanCk=typeof ck==='string'?ck.trim():'';
+        const cleanBek=typeof bek==='string'?bek.trim():'';
+        if(cleanCk||cleanBek){
+          const proof={ck:cleanCk,bek:cleanBek,url};
+          window.SEB_JS_PROOF=proof;
+          _sebJsReadyUrl=url;
+          finish(proof);
+        }else{
+          finish(null);
+        }
       });
+      if(ret&&typeof ret.catch==='function')ret.catch(()=>finish(null));
+    }catch(e){
+      finish(null);
     }
-  }catch(e){}
+  });
 }
-captureSebJsKeys();
+function ensureSebJsKeys(opts={}){
+  if(!hasSebJsApi())return Promise.resolve(null);
+  const url=sebPageUrl();
+  const force=Boolean(opts.force);
+  if(!force&&window.SEB_JS_PROOF&&_sebJsReadyUrl===url&&(window.SEB_JS_PROOF.ck||window.SEB_JS_PROOF.bek)){
+    return Promise.resolve(window.SEB_JS_PROOF);
+  }
+  if(!force&&_sebJsInflight)return _sebJsInflight;
+  const p=captureSebJsKeys(opts).finally(()=>{if(_sebJsInflight===p)_sebJsInflight=null});
+  _sebJsInflight=p;
+  return p;
+}
+function resetSebJsKeys(){
+  window.SEB_JS_PROOF=null;
+  window.SEB_TOKEN=null;
+  _sebJsInflight=null;
+  _sebJsReadyUrl='';
+}
+window.captureSebJsKeys=captureSebJsKeys;
+window.ensureSebJsKeys=ensureSebJsKeys;
+window.resetSebJsKeys=resetSebJsKeys;
+ensureSebJsKeys();
 
 window.api=async(method,url,body)=>{
-  captureSebJsKeys();
+  if(hasSebJsApi()&&SEB_PROTECTED_RE.test(url)){
+    await ensureSebJsKeys();
+  }
   const t=TOK.get();
   const hdr={'Content-Type':'application/json',...(t&&t!=='cookie'?{Authorization:'Bearer '+t}:{})};
   if(window.SEB_TOKEN)hdr['X-SEB-Token']=window.SEB_TOKEN;
@@ -57,7 +103,7 @@ const LP_NAV=()=>{const au=TOK.get();
   const links=SECT.map(s=>`<a href="#landing" onclick="return AUTH.nav(event,'${s[0]}')">${s[1]}</a>`).join('');
   const cta=`<button type="button" class="lp-cta" onclick="AUTH.demo()">Request a walkthrough ${ico('arrowright',15)}</button>`;
   return`<div class="lp-nav" id="aunav" role="banner"><div class="lp-nav-in">
-<a class="lp-brand" href="#landing" aria-label="BMSCE LMS home"><i>${ico('codexml',17)}</i><span>BMSCE LMS</span></a>
+<a class="lp-brand" href="#landing" aria-label="BMSCE LMS home"><i>${brandIco(20)}</i><span>BMSCE LMS</span></a>
 <nav class="lp-links" aria-label="Main">${links}</nav>
 <div class="lp-act">${au?'<a class="lp-si" href="#dashboard">Dashboard</a>':'<a class="lp-si" href="#login">Sign In</a>'}${cta}
 <button type="button" class="lp-burg" id="auBurg" onclick="AUTH.menu()" aria-label="Open menu" aria-expanded="false" aria-controls="aumenu">${ico('menu',20)}</button></div></div>
@@ -66,7 +112,7 @@ const ROLE_CARD=k=>{const r=ROLES[k]||ROLES.faculty;return`<span class="lp-rbadg
 const G_ICO=`<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/><path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 0 0 0 10.76l3.98-3.09z"/><path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></svg>`;
 const GH_ICO=`<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>`;
 const RIGHT_PANEL=`<section class="sgr" aria-label="BMSCE LMS overview">
-<a class="sgr-brand" href="#landing" aria-label="BMSCE LMS home"><i>${ico('codexml',16)}</i><span>BMSCE LMS</span></a>
+<a class="sgr-brand" href="#landing" aria-label="BMSCE LMS home"><i>${brandIco(20)}</i><span>BMSCE LMS</span></a>
 <div class="sgr-hero"><h1>Academic learning and coding practice, unified.</h1><p>Manage coursework, run programming assessments, and track academic outcomes for students and faculty in one workspace.</p></div>
 <div class="sgr-feats">
 <div class="sgr-fc"><span class="sgr-ic">${ico('book',17)}</span><div><b>Structured coursework</b><p>Modules, lectures, assignments, and live sessions organized per cohort.</p></div></div>
@@ -96,16 +142,16 @@ function checkNewPw(id,id2){const pw=$(id).value,pw2=$(id2).value;let ok=true;
 function strength(pw){if(!pw)return[0,''];if(pw.length<6)return[1,'Too short'];let s=0;if(pw.length>=8)s++;if(pw.length>=12)s++;if(/[a-z]/.test(pw)&&/[A-Z]/.test(pw))s++;if(/\d/.test(pw))s++;if(/[^A-Za-z0-9]/.test(pw))s++;return s<=1?[1,'Weak']:s===2?[2,'Fair']:s===3?[3,'Good']:[4,'Strong']}
 const METER=id=>`<div class="aumeter" id="${id}-hint" data-s="0" aria-live="polite"><div class="aubars"><i></i><i></i><i></i><i></i></div><span>Use 8+ characters with a mix of letters, numbers &amp; symbols.</span></div>`;
 function finishSignIn(r){
-  TOK.set(r.data.token||'cookie');
+  TOK.set('cookie');
   try{localStorage.setItem('lmsUser',JSON.stringify(r.data.user))}catch(x){}
   window.CT&&CT.clear();window.APP&&APP.clearOverview&&APP.clearOverview();
   let nx='';try{nx=sessionStorage.getItem('lmsNext')||'';sessionStorage.removeItem('lmsNext')}catch(x){}
-  location.hash=nx&&!/^(landing|login|signup|forgot|reset)\b/.test(nx)?nx:'dashboard';
+  location.hash=nx&&!/^(landing|login|signup|forgot|reset|change-password)\b/.test(nx)?nx:'dashboard';
   render();
   if(window.APP&&APP.refreshOverview)APP.refreshOverview();
 }
 
-window.AUTH={busy:false,booted:false,sentTo:null,resetState:null,rt:'',lpRole:'faculty',
+window.AUTH={busy:false,booted:false,sentTo:null,resetState:null,rt:'',lpRole:'faculty',publicSignupEnabled:false,configLoaded:false,
  go(id){const e=$('s-'+id);e&&e.scrollIntoView({behavior:'smooth'})},
  role(k){AUTH.lpRole=k;document.querySelectorAll('.lp-rtab').forEach(b=>b.classList.toggle('on',b.dataset.r===k));const c=$('lpRoleCard');if(c)c.innerHTML=ROLE_CARD(k)},
  nav(e,id){e&&e.preventDefault();AUTH.menu(false);if((window.ROUTE||'')==='landing')AUTH.go(id);else{location.hash='landing';setTimeout(()=>AUTH.go(id),60)}return false},
@@ -116,12 +162,25 @@ window.AUTH={busy:false,booted:false,sentTo:null,resetState:null,rt:'',lpRole:'f
  eye(id,b){const i=$(id);if(!i)return;const show=i.type==='password';i.type=show?'text':'password';b.innerHTML=ico(show?'eyeoff':'eye',18);b.setAttribute('aria-pressed',show?'true':'false');b.setAttribute('aria-label',show?'Hide password':'Show password')},
  clr(id){setErr(id,'');alertMsg('');if(id==='pw'&&$('pw-hint')){const[s,l]=strength($('pw').value),m=$('pw-hint');m.dataset.s=s;m.querySelector('span').textContent=l?`Password strength: ${l}`:'Use 8+ characters with a mix of letters, numbers & symbols.'}if(id==='pw'&&$('pw2')&&$('pw2').value)setErr('pw2','')},
  swap(){location.hash=(window.ROUTE||'')==='signup'?'login':'signup'},
+ async loadConfig(){
+  const r=await api('GET','/auth/config');
+  AUTH.publicSignupEnabled=Boolean(r.ok&&r.data&&r.data.publicSignupEnabled);
+  AUTH.configLoaded=true;
+  if((window.ROUTE||'')==='login'||(window.ROUTE||'')==='signup')render();
+ },
  async boot(){
   if(AUTH.booted)return;AUTH.booted=true;
+  const cfgP=AUTH.loadConfig();
   const r=await api('GET','/me');
+  await cfgP;
   if(r.ok&&r.data&&r.data.user){
-    if(!TOK.get())TOK.set('cookie');
+    TOK.set('cookie');
     try{localStorage.setItem('lmsUser',JSON.stringify(r.data.user))}catch(x){}
+    const cur=(location.hash.slice(1)||'landing').split('?')[0];
+    if(cur==='login'){
+      let nx='';try{nx=sessionStorage.getItem('lmsNext')||'';sessionStorage.removeItem('lmsNext')}catch(x){}
+      if(nx&&!/^(landing|login|signup|forgot|reset|change-password)\b/.test(nx))location.hash=nx;
+    }
     if(window.APP&&APP.refreshOverview)await APP.refreshOverview();
     render();
   }else if(TOK.get()){
@@ -198,6 +257,7 @@ window.AUTH={busy:false,booted:false,sentTo:null,resetState:null,rt:'',lpRole:'f
  },
  async out(){
   await api('POST','/auth/logout',{});
+  resetSebJsKeys();
   TOK.clear();window.APP&&APP.clearOverview&&APP.clearOverview();window.CT&&CT.clear();
   location.hash='landing';render();
  }
@@ -323,7 +383,7 @@ P.landing=()=>{const au=TOK.get(),rk=AUTH.lpRole||'faculty';return`<div class="l
 <footer class="lp-foot">
   <div class="lp-fin">
     <div class="lp-fbrand">
-      <a class="lp-flogo" href="#landing"><i>${ico('codexml',16)}</i><span>BMSCE LMS</span></a>
+      <a class="lp-flogo" href="#landing"><i>${brandIco(18)}</i><span>BMSCE LMS</span></a>
       <p>Teaching, assessment and accreditation for engineering departments — built so that AI carries the routine work and faculty keep the judgement.</p>
       <div class="lp-ftags"><span>Self-hosted</span><span>Outcome-based</span><span>NBA-aligned</span><span>Washington Accord</span></div>
     </div>
@@ -341,17 +401,17 @@ ${FIELD({id:'pw',label:'Password',type:'password',ph:'Enter your password',ac:'c
 ${BTN('Sign in')}
 <div class="sgdiv"><span>Or continue with</span></div>
 <div class="sgoauth"><button type="button" class="sgso" onclick="AUTH.oauth('Google')">${G_ICO}<span>Google</span></button><button type="button" class="sgso" onclick="AUTH.oauth('GitHub')">${GH_ICO}<span>GitHub</span></button></div>
-</div><div class="sgfoot">Don't have an account? <a class="sglink" href="#signup">Sign up</a></div></form>`);
+</div><div class="sgfoot">${AUTH.publicSignupEnabled?`Don't have an account? <a class="sglink" href="#signup">Sign up</a>`:`Account registration is managed by the BMSCE LMS administrator.`}</div></form>`);
 
 /* ---------- registration ---------- */
-P.signup=()=>SHELL('signup',`<form class="sgcard" novalidate onsubmit="AUTH.register(event)" aria-labelledby="auh"><div class="sgbody">
+P.signup=()=>AUTH.publicSignupEnabled?SHELL('signup',`<form class="sgcard" novalidate onsubmit="AUTH.register(event)" aria-labelledby="auh"><div class="sgbody">
 ${HEAD('Create your account','Join BMSCE LMS and start your learning journey.')}
 ${FIELD({id:'nm',label:'Full name',type:'text',ph:'Your full name',ac:'name',max:80})}
 ${FIELD({id:'em',label:'Email address',type:'email',ph:'name@institution.edu',ac:'email',max:120})}
 ${FIELD({id:'pw',label:'Password',type:'password',ph:'Create a password',ac:'new-password',max:128,pw:1,hint:METER('pw')})}
 ${FIELD({id:'pw2',label:'Confirm password',type:'password',ph:'Re-enter your password',ac:'new-password',max:128,pw:1})}
 ${BTN('Create account')}
-</div><div class="sgfoot">Already have an account? <a class="sglink" href="#login">Sign in</a></div></form>`);
+</div><div class="sgfoot">Already have an account? <a class="sglink" href="#login">Sign in</a></div></form>`):SHELL('signup',STATE('lock','err','Signup is disabled','Public registration is currently disabled by the administrator. Sign in with your assigned BMSCE email and password.',`<a class="sgbtn" href="#login">Back to sign in</a>`));
 
 /* ---------- forgot password ---------- */
 P.forgot=()=>{const sent=AUTH.sentTo;AUTH.sentTo=null;

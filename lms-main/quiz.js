@@ -167,14 +167,16 @@ const Quiz=window.Quiz={
     clearInterval(qTimer);
     qTimer=null;
   },
+  clearAll(){
+    doneKeys.clear();
+    Quiz.forget();
+  },
   pick(i){ans[idx]=i;draw();syncToServer()},
   prev(){if(idx>0){idx--;draw();syncToServer()}},
   next(){if(idx<activeQs.length-1){idx++;draw();syncToServer()}},
   go(i){if(i>=0&&i<activeQs.length){idx=i;draw();syncToServer()}},
   async submit(auto){
     if(submitting||!activeQs.length)return;
-    const unanswered=ans.filter(x=>x===null).length;
-    if(!auto&&unanswered>0&&!confirm(`Submit quiz? You have ${unanswered} unanswered question${unanswered===1?'':'s'}.`))return;
     submitting=true;
     draw();
     const r=await window.api('POST',`/quizzes/${encodeURIComponent(curCid)}/submit`,{attemptKey:curAttempt,answers:ans});

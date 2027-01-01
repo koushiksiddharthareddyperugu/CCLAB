@@ -84,7 +84,13 @@ async function req(base, method, urlPath, body, opts = {}) {
     r = await req(BASE1, 'GET', '/api/health');
     T('health ok and no googleAuthEnabled flag', r.status === 200 && r.data.ok === true && !('googleAuthEnabled' in r.data));
 
-    // 2. Validation on registration
+    // 2. Public signup disabled by default; admin enables it to test registration
+    T('public signup disabled by default (403)', (await req(BASE1, 'POST', '/api/auth/register', { name: 'Blocked', email: 'blocked@b.com', password: 'Password1' })).status === 403);
+    const admPre = await req(BASE1, 'POST', '/api/auth/login', { email: 'admin@bmsce.ac.in', password: 'Admin@123' });
+    T('admin login ok before registration tests', admPre.status === 200 && admPre.data.user.role === 'admin');
+    T('admin enables public signup', (await req(BASE1, 'PATCH', '/api/admin/settings', { publicSignupEnabled: true }, { token: admPre.data.token })).status === 200);
+
+    // 3. Validation on registration
     T('register missing name -> 400', (await req(BASE1, 'POST', '/api/auth/register', { name: '', email: 'a@b.com', password: 'Password1' })).status === 400);
     T('register bad email -> 400', (await req(BASE1, 'POST', '/api/auth/register', { name: 'A', email: 'invalid', password: 'Password1' })).status === 400);
     T('register short password -> 400', (await req(BASE1, 'POST', '/api/auth/register', { name: 'A', email: 'a@b.com', password: '123' })).status === 400);
@@ -112,8 +118,8 @@ async function req(base, method, urlPath, body, opts = {}) {
     const { DatabaseSync } = require('node:sqlite');
     const inspectDb = new DatabaseSync(dbFile, { readOnly: true });
     const cols = new Set(inspectDb.prepare('PRAGMA table_info(users)').all().map(c => c.name));
-    T('users table has id, name, email, password_hash, role, profile_picture, created_at, updated_at',
-      ['id', 'name', 'email', 'password_hash', 'role', 'profile_picture', 'created_at', 'updated_at'].every(c => cols.has(c)));
+    T('users table has id, name, email, password_hash, role, must_change_password, profile_picture, created_at, updated_at',
+      ['id', 'name', 'email', 'password_hash', 'role', 'must_change_password', 'profile_picture', 'created_at', 'updated_at'].every(c => cols.has(c)));
     const rowA = inspectDb.prepare('SELECT * FROM users WHERE email=?').get('ananya@bmsce.ac.in');
     T('password stored as Argon2id PHC hash',
       Boolean(rowA && typeof rowA.password_hash === 'string' && rowA.password_hash.startsWith('$argon2id$v=19$m=19456,t=2,p=1$')));
@@ -252,6 +258,8 @@ async function req(base, method, urlPath, body, opts = {}) {
     const admUsers = await req(BASE1, 'GET', '/api/admin/users', undefined, { token: tokAdm });
     T('RBAC: admin can list users', admUsers.status === 200 && admUsers.data.users.length >= 5);
     T('RBAC: admin cannot demote self (400)', (await req(BASE1, 'PATCH', `/api/admin/users/${admLogin.data.user.id}/role`, { role: 'student' }, { token: tokAdm })).status === 400);
+    T('RBAC: admin can disable public signup again', (await req(BASE1, 'PATCH', '/api/admin/settings', { publicSignupEnabled: false }, { token: tokAdm })).status === 200);
+    T('public signup blocked after disabling (403)', (await req(BASE1, 'POST', '/api/auth/register', { name: 'No', email: 'no2@b.com', password: 'Password1' })).status === 403);
 
     const preRestartXp = (await req(BASE1, 'GET', '/api/lms/overview', undefined, { cookie: cookieA })).data.xp;
 
