@@ -221,40 +221,48 @@ P.contests=()=>{
 
 function detail(){
   if(!ST)return loading();
+  if(tab!=='ov'&&tab!=='pb')tab='ov';
   const A=ST.attempt,done=A&&A.status==='done',live=A&&A.status==='live',qDone=live&&window.Quiz&&Quiz.isDone(ST.contest.id,A.startedAt),T=esc(ST.contest.title);
   const info=ST.contest.info||{},sch=info.schedule||{},schSt=ST.contest.scheduleState||{};
   const phase=done?'ended':(schSt.phase||ST.contest.status||'live');
   const upcoming=phase==='upcoming'&&!done,closed=phase==='ended'&&!done;
   const procMode=info.proctoring||'BASIC',accessMode=info.access||'COURSE ONLY',org=info.organizer||'Admin';
-  const enterLabel=qDone?'Enter Coding Arena':live?'Resume Quiz':'Enter Arena';
+  const enterLabel=qDone?'Open coding arena':live?'Resume exam arena':'Open exam arena';
   const waitMs=(upcoming&&schSt.startsAtMs)?Math.max(0,schSt.startsAtMs-Date.now()):0;
-  const statusMsg=done
-    ?`<small class="mut fin">${ico('checkcircle',13)} You finished this contest — the arena is locked.</small>`
+  const stLabel=done?'<div class="cd-stlabel done">Finished</div>':closed?'<div class="cd-stlabel done">Ended</div>':upcoming?'<div class="cd-stlabel up">Upcoming</div>':'<div class="cd-stlabel live">Live now</div>';
+  const stTimer=done
+    ?'You finished this contest — the arena is locked.'
     :upcoming
-      ?`<small class="mut fin" style="color:var(--acc)">${ico('clock',13)} Starts ${esc(sch.starts||'')} IST · Starts in <span id="ctWait" class="mono">${fmt(waitMs)}</span></small>`
+      ?`Starts in <span id="ctWait" class="mono">${fmt(waitMs)}</span>`
       :closed
-        ?`<small class="mut fin">${ico('clock',13)} Examination ended (${esc(sch.ends||'')} IST) — submissions closed.</small>`
+        ?`Examination ended (${esc(sch.ends||'')} IST).`
         :qDone
-          ?`<small class="mut fin" style="color:var(--grn)">${ico('checkcircle',13)} Technical Aptitude Quiz submitted — ready for coding.</small>`
-          :'';
+          ?`Quiz submitted — coding arena ready · Rank #${ST.rank}`
+          :live
+            ?`Attempt in progress · Rank #${ST.rank} · Score: ${ST.score}`
+            :'Your timer starts when you enter.';
   const actionBtn=done||closed
     ?''
     :upcoming
       ?`<button class="btn enter" disabled style="opacity:.6;cursor:not-allowed">${ico('clock',14)} Opens at ${esc((sch.starts||'').replace(/^.*,\s*/,''))} IST</button>`
       :`<button class="btn enter" onclick="CT.enter('${ST.contest.id}')">${ico('play',14)} ${enterLabel}</button>`;
-  const status=`<div class="stbox"><b style="color:var(--grn);font-size:16px">Registered</b><div class="mut">Rank #${A?ST.rank:'—'} · Score: ${ST.score}</div>${statusMsg}</div>${actionBtn}`;
+  const status=`${stLabel}<div class="cd-smeta">${procMode!=='NONE'&&procMode!=='OFF'?'Proctored':'Practice'} · ${dur(ST.contest.durationMs)}</div><div class="cd-smeta">Scheduled ${esc(sch.starts||'02 Jan 2027, 11:15 am')} IST</div><div class="cd-stimer">${stTimer}</div>${actionBtn}<a class="btn2 cd-lbbtn" href="#contest/${ST.contest.id}/lb">${ico('bars',15)}View leaderboard</a>`;
   const rules=sec(['Rules & Settings',`<div class="g2e"><span>${ico('clock',16)}Duration: ${durLong(ST.contest.durationMs)}</span><span>${ico('trophy',16)}Scoring: ICPC</span><span>${ico('code',16)}Max Submissions: ${ST.contest.maxSubs}/problem</span><span>${ico('users',16)}Capacity: ${ST.contest.participants} (unlimited)</span></div>${procMode!=='NONE'&&procMode!=='OFF'?`<div class="proc"><b class="procH">${ico('shield',16)}Proctored Contest (${esc(procMode)})</b><p style="margin-top:10px"><span class="chip">No Copy/Paste</span><span class="chip">No Tab Switch</span><span class="chip">Fullscreen Required</span></p></div>`:''}<p class="mut" style="margin-top:14px">Allowed languages: <b style="color:var(--tx)">PYTHON, JAVA, C, CPP</b></p>`]);
-  const body=tab==='ov'?sec(['Description',`<p>${esc(info.description||ST.contest.title)}</p>`])+rules:tab==='pb'?sec(['Problems',ST.problems.map(p=>{const s=p.my;return`<div class="act"><div><b>${p.id}. ${esc(p.title)}</b><span class="mut">${esc(p.level)} · ${p.points} pts</span></div>${p.locked?'<span class="chip">Locked</span>':s?`<span class="${s.ok?'ok':'bad'}">${esc(s.verdict)}</span>`:`<span class="mut">${live?'Open in arena':done?'Not attempted':'Starts when you enter'}</span>`}</div>`}).join('')]):sec(['Announcements','<p class="mut">No announcements yet.</p>']);
-  const c=ST.integrity.counts,ib=[['Tab switches',c.tab],['Window blurs',c.blur],['Paste attempts',c.paste],['Fullscreen exits',c.fs]].map(x=>`<div class="ib"><b class="mono">${x[1]}</b><span>${x[0]}</span></div>`).join('');
+  const probNote=info.problemNote||(ST.problems.length>=6?`These problems open inside the exam arena. You must solve any 3 of ${ST.problems.length}.`:'These problems open inside the exam arena.');
+  const diffCls=l=>{const s=String(l||'').toLowerCase();return s.startsWith('adv')||s==='hard'?'adv':s.startsWith('int')||s==='medium'?'int':'beg'};
+  const body=tab==='ov'
+    ?sec(['Description',`<p>${esc(info.description||ST.contest.title)}</p>`])+rules
+    :`<div class="card cd-pcard"><p class="cd-pnote">${esc(probNote)}</p>${ST.problems.map(p=>{const s=p.my;return`<div class="cd-prow"><div class="cd-pinfo"><b class="cd-ptitle">${esc(p.id)}. ${esc(p.title)}</b><span class="cd-pmeta">${esc(p.category||'DATA STRUCTURE')} · ${p.points} pts</span></div><div class="cd-pright">${p.locked?'<span class="chip">Locked</span>':s?`<span class="${s.ok?'ok':'bad'}">${esc(s.verdict)}</span>`:''}<span class="cd-diff ${diffCls(p.level)}">${esc(p.level)}</span></div></div>`}).join('')}</div>`;
+  const c=ST.integrity.counts,ib=[['Tab switches',c.tab],['Paste attempts',c.paste],['Window blurs',c.blur],['Fullscreen exits',c.fs]].map(x=>`<div class="ib"><b class="mono">${x[1]}</b><span>${x[0]}</span></div>`).join('');
   const flags=c.tab+c.blur+c.paste+c.fs,acts=showAct?(ST.events.length?ST.events.map(e=>`<div class="evr"><span class="chip">${esc(e.label)}</span><span class="mono mut">${when(e.at)}</span><div class="mut">${esc(e.note)}</div></div>`).join(''):'<p class="mut">No activity recorded.</p>'):'';
   const row=(a,b)=>`<div class="row" style="padding:7px 0"><span class="mut">${a}</span><b>${b}</b></div>`;
   const intColor=ST.integrity.pct>=85?'var(--grn)':ST.integrity.pct>=60?'var(--yel)':'var(--err)';
-  const side=`<div class="card"><h3 style="margin-bottom:16px">Your Status</h3>${status}</div>
-<div class="card"><div class="row" style="align-items:flex-start;gap:12px"><div><b class="pint">${ico('shield',18)}My proctoring integrity</b><p class="mut" style="margin-top:6px">What our proctoring recorded about your session. This is visible only to you and the organisers.</p></div><b class="mono" style="color:${intColor};font-size:28px">${ST.integrity.pct}%</b></div><p class="mut" style="margin:16px 0">${flags?'Integrity flags were recorded for this session.':'No integrity flags recorded. Clean session — nice.'}</p><div class="g4s">${ib}</div><button class="lk" onclick="CT.act()">${ico(showAct?'up':'chevdown',14)} ${showAct?'Hide':'Show'} detailed activity</button>${acts}</div>
+  const side=`<div class="card cd-scard">${status}</div>
+<div class="card"><div class="row" style="align-items:flex-start;gap:12px"><div><b class="pint">${ico('shield',18)}My proctoring integrity</b><p class="mut" style="margin-top:6px">Recorded during your exam session. Visible only to you and the organisers.</p></div><b class="mono" style="color:${intColor};font-size:28px">${ST.integrity.pct}%</b></div><p class="mut" style="margin:16px 0">${flags?'Integrity flags were recorded for this session.':'No integrity flags recorded. Clean session — nice.'}</p><div class="cd-pgrid">${ib}</div><button class="lk" onclick="CT.act()">${ico(showAct?'up':'chevdown',14)} ${showAct?'Hide':'Show'} detailed activity</button>${acts}</div>
 <div class="card"><h3>Details</h3><p class="mut" style="margin-bottom:10px">All times in IST</p>${row(ico('calendar',16)+' Starts',esc(sch.starts||'19 Dec 2026, 09:00 am'))}${row(ico('calendar',16)+' Ends',esc(sch.ends||'19 Dec 2026, 11:00 am'))}<hr>${row(ico('userplus',16)+' Reg. Opens',esc(sch.regOpens||'19 Dec 2026, 09:00 am'))}${row(ico('userplus',16)+' Reg. Closes',esc(sch.regCloses||'19 Dec 2026, 09:30 am'))}${row(ico('clock',16)+' Duration',durLong(ST.contest.durationMs))}${row(ico('trophy',16)+' Problems',ST.problems.length)}${row(ico('users',16)+' Participants',ST.contest.participants)}${row('Access','<span class="chipc">'+ico('lock',12)+' '+esc(accessMode)+'</span>')}${row('Proctoring','<span class="chipc">'+ico('shield',12)+' '+esc(procMode)+'</span>')}${row('Organizer',esc(org))}</div>
 <div class="card"><h3 style="margin-bottom:14px">Quick Links</h3>${[['Editorials','book'],['Certificates','award'],['Virtual Participation','refresh'],['Spaced Repetition','brain']].map(x=>`<button class="ql" onclick="CT.toast('${x[0]} will be available after results are published')">${ico(x[1],16)}${x[0]}</button>`).join('')}<a class="ql" href="#submissions">${ico('filetext',16)}All Submissions</a></div>`;
-  return`<div class="row" style="align-items:flex-start;margin-bottom:20px"><div style="display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap"><a class="back" href="#contests">${ico('arrowleft',16)}Back to contests</a><div><h1 style="display:inline">${T}</h1> <span class="chip" style="vertical-align:middle">${chipFor(phase)}</span><p class="mut" style="font-size:16px;margin-top:6px">COMPETITIVE · ICPC scoring · Competitive Coding</p></div></div><a class="btn2 lnk" style="width:auto;margin:0;padding:11px 22px" href="#contest/${ST.contest.id}/lb">${ico('bars',16)}Leaderboard</a></div>
-<div class="ctabs">${[['ov','Overview'],['pb',`Problems (${ST.problems.length})`],['an','Announcements (0)']].map(t=>`<span class="${tab===t[0]?'on':''}" onclick="CT.tab('${t[0]}')" style="cursor:pointer">${t[1]}</span>`).join('')}</div><div class="g2e2"><div>${body}</div><div>${side}</div></div>`;
+  return`<div class="cd-head"><a class="back cd-back" href="#contests">${ico('arrowleft',15)}Back to contests</a><h1 class="cd-title">${T}</h1><p class="cd-sub">COMPETITIVE · ICPC scoring</p></div>
+<div class="cd-tabs">${[['ov','Overview'],['pb',`Problems (${ST.problems.length})`]].map(t=>`<button type="button" class="cd-tab${tab===t[0]?' on':''}" onclick="CT.tab('${t[0]}')">${t[1]}</button>`).join('')}</div><div class="cd-grid"><div>${body}</div><div>${side}</div></div>`;
 }
 
 function lb(){

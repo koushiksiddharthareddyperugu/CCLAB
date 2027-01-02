@@ -1,6 +1,6 @@
 {
  "id": "see3-lv-jan2027",
- "title": "CCO SEE L to V Section January 2027",
+ "title": "CCO SEE L to V Section JAN 2027",
  "durationMinutes": 150,
  "maxSubmissions": 5,
  "participants": 725,
@@ -12,7 +12,8 @@
  "startsAt": "2027-01-02T11:15:00+05:30",
  "endsAt": "2027-01-02T13:45:00+05:30",
  "enforceWindow": false,
- "description": "CCO SEE L to V Section January 2027",
+ "description": "CCO SEE L to V Section JAN 2027",
+ "problemNote": "These problems open inside the exam arena. You must solve any 3 of 6.",
  "subtitle": "Competitive · Competitive Coding",
  "tags": ["Course", "Proctored", "ICPC", "SEB Required"],
  "proctoring": "BASIC",
