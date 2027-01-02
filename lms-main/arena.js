@@ -25,10 +25,34 @@ ${p.summary?`<div class="a2md a2sum">${md(p.summary)}</div>`:''}${blocks(p)}
 ${(p.examples||[]).map((x,i)=>`<h4 class="a2fh">Example ${i+1}</h4><div class="a2exg"><div><div class="a2lb">INPUT</div><pre class="a2ex">${esc(x.input)}</pre></div><div><div class="a2lb">OUTPUT</div><pre class="a2ex">${esc(x.output)}</pre></div></div>${x.explanation?`<div class="a2expl"><b>Explanation</b><div class="a2md">${md(x.explanation)}</div></div>`:''}`).join('')}
 <div class="a2meta">Scoring: ICPC<br>Max submissions: ${S.ST.contest.maxSubs}</div>`;
   $('a2lc').scrollTop=0}
-/* ---------- header ---------- */
-function hdr(){const st=S.ST;if(!st||!$('a2h'))return;const tabs=st.problems.map(x=>{const m=x.my;return`<button class="a2p ${m?(m.ok?'ok':'try'):''} ${x.id===cur?'on':''}" onclick="CT.go('${x.id}')">${esc(x.id)}</button>`}).join('');
-  $('a2h').innerHTML=`<button class="a2back" onclick="CT.back()" title="Back to contest">${ico('arrowleft',18)}</button><b class="a2t">${esc(st.contest.title)}</b><div class="a2tabs">${tabs}</div>
-<div class="a2rt"><span class="a2pp">${ico('users',14)} ${st.contest.participants}</span><span class="a2tm">${ico('wifioff',14)}${ico('timer',15)}<span id="tm">--:--:--</span>${ico('volume',14)}</span><button class="a2hb" onclick="CT.history()">${ico('history',15)} History</button><button class="a2ib" onclick="CT.board()" title="Leaderboard">${ico('trophy',16)}</button><button class="a2fin" onclick="CT.finishAsk()">${ico('send',14)} Finish</button></div>`;
+/* ---------- problem rules & header ---------- */
+function ruleState(st){
+  const r=st&&st.contest&&st.contest.info&&st.contest.info.problemRules;
+  if(!r||!Array.isArray(r.mandatory)||!r.mandatory.length)return null;
+  const probs=st.problems||[];
+  const byId=new Map(probs.map(p=>[p.id,p]));
+  const mand=r.mandatory.map(id=>byId.get(id)).filter(Boolean);
+  if(!mand.length)return null;
+  const mandSet=new Set(mand.map(p=>p.id));
+  const opt=Array.isArray(r.optional)?r.optional.map(id=>byId.get(id)).filter(p=>p&&!mandSet.has(p.id)):probs.filter(p=>!mandSet.has(p.id));
+  const countMode=r.countMode==='attempted'?'attempted':'accepted';
+  const doneOf=p=>{const m=p&&p.my;if(!m)return false;return countMode==='attempted'?m.attempts>0:!!m.ok};
+  const mandReq=Number.isFinite(r.mandatoryCount)&&r.mandatoryCount>=0?r.mandatoryCount:mand.length;
+  const optReq=Number.isFinite(r.optionalCount)&&r.optionalCount>=0?r.optionalCount:Math.min(opt.length,2);
+  return{mand,opt,mandReq,optReq,countMode,mandDone:mand.filter(doneOf).length,optDone:opt.filter(doneOf).length};
+}
+function pBtn(x){const m=x.my;return`<button class="a2p ${m?(m.ok?'ok':'try'):''} ${x.id===cur?'on':''}" onclick="CT.go('${esc(x.id)}')" title="${esc(x.id+'. '+x.title)}">${esc(x.id)}</button>`}
+function hdr(){const st=S.ST,h=$('a2h');if(!st||!h)return;const rs=ruleState(st);
+  const rt=`<div class="a2rt"><span class="a2pp">${ico('users',14)} ${st.contest.participants}</span><span class="a2tm">${ico('wifioff',14)}${ico('timer',15)}<span id="tm">--:--:--</span>${ico('volume',14)}</span><button class="a2hb" onclick="CT.history()">${ico('history',15)} History</button><button class="a2ib" onclick="CT.board()" title="Leaderboard">${ico('trophy',16)}</button><button class="a2fin" onclick="CT.finishAsk()">${ico('send',14)} Finish</button></div>`;
+  if(rs){
+    h.classList.add('a2h-req');
+    const optHtml=rs.opt.length?`<span class="a2req-sep" aria-hidden="true">|</span><div class="a2req a2req-o" title="${rs.optDone} of ${rs.optReq} optional ${rs.countMode==='attempted'?'attempted':'accepted'}"><div class="a2req-top"><span class="a2req-lbl">Optional:</span><div class="a2req-btns">${rs.opt.map(pBtn).join('')}</div></div><span class="a2req-prog${rs.optDone>=rs.optReq?' ok':''}">Answer any ${rs.optReq} of ${rs.opt.length}</span></div>`:'';
+    h.innerHTML=`<button class="a2back" onclick="CT.back()" title="Back to contest">${ico('arrowleft',18)}</button><div class="a2lcol"><b class="a2t">${esc(st.contest.title)}</b><div class="a2tabs a2tabs-req"><div class="a2req a2req-m"><div class="a2req-top"><span class="a2req-lbl">Must solve:</span><div class="a2req-btns">${rs.mand.map(pBtn).join('')}</div></div><span class="a2req-prog${rs.mandDone>=rs.mandReq?' ok':''}">${rs.mandDone} of ${rs.mandReq} submitted</span></div>${optHtml}</div></div>${rt}`;
+  }else{
+    h.classList.remove('a2h-req');
+    const tabs=st.problems.map(pBtn).join('');
+    h.innerHTML=`<button class="a2back" onclick="CT.back()" title="Back to contest">${ico('arrowleft',18)}</button><b class="a2t">${esc(st.contest.title)}</b><div class="a2tabs">${tabs}</div>${rt}`;
+  }
   S.tickNow&&S.tickNow();A.touch()}
 A.touch=()=>{const e=$('a2pill');if(e&&S.ST){const p=S.ST.integrity.pct;e.className='a2pill '+(p>=85?'ok':p>=60?'warn':'bad');e.innerHTML=`${ico('shieldcheck',14)} ${p}% ${ico('camera',13)} ${ico('warn',13)} ${ico('fingerprint',13)}`}};
 function rh(){const p=P(),l=langOf(p.id);
@@ -84,7 +108,7 @@ Object.assign(CT,{go,
  async custom(){if(busy)return;const p=P();busy='custom';bottom();const r=await window.api('POST',`${S.CP}/problems/${p.id}/custom`,{language:langOf(p.id),code:ed.getValue(),input:custom});busy='';const o=LR[p.id]=LR[p.id]||{};
    if(!r.ok){o.err=r.data.error;o.custom=null;if(r.status===403)S.load()}else{o.err=null;const d=r.data;o.custom=d.verdict==='Compilation Error'?{ce:d.compileError}:d.verdict==='System Error'?{sys:d.message}:d}bt='output';bottom()},
  back(){location.hash='contest/'+S.ST.contest.id},
- finishAsk(){const m=modal(`<h3>Finish contest?</h3><p class="mut" style="margin:10px 0 18px">You will not be able to re-enter the arena after finishing. Your submitted solutions are already saved.</p><div class="a2mb"><button class="a2hb" onclick="this.closest('.mdl2').remove()">Cancel</button><button class="a2fin" id="a2yes">${ico('send',14)} Finish</button></div>`);m.querySelector('#a2yes').onclick=()=>{m.remove();CT.finish(true)}},
+ finishAsk(){const rs=ruleState(S.ST);const warn=rs&&(rs.mandDone<rs.mandReq||rs.optDone<rs.optReq)?`<p class="a2req-warn">Requirement progress: Must solve ${rs.mandDone} of ${rs.mandReq} submitted · Optional ${rs.optDone} of ${rs.optReq} completed.</p>`:'';const m=modal(`<h3>Finish contest?</h3><p class="mut" style="margin:10px 0 18px">You will not be able to re-enter the arena after finishing. Your submitted solutions are already saved.</p>${warn}<div class="a2mb"><button class="a2hb" onclick="this.closest('.mdl2').remove()">Cancel</button><button class="a2fin" id="a2yes">${ico('send',14)} Finish</button></div>`);m.querySelector('#a2yes').onclick=()=>{m.remove();CT.finish(true)}},
  async history(){const m=modal('<h3>Submission history</h3><p class="mut">Loading…</p>');const r=await window.api('GET',S.CP+'/history');const rows=(r.data&&r.data.rows)||[];
    m.querySelector('.mdl2c').innerHTML=`<div class="a2mh"><h3>Submission history</h3><button class="a2ib" onclick="this.closest('.mdl2').remove()">✕</button></div>${rows.length?`<table class="a2tb"><tr><th>Problem</th><th>Verdict</th><th>Tests</th><th>Language</th><th>Time</th><th></th></tr>${rows.map(x=>`<tr><td><b>${esc(x.problem_id)}.</b> ${esc(x.title)}</td><td><span class="vd ${x.verdict==='Accepted'?'ok':'bad'}">${esc(x.verdict)}</span></td><td>${x.passed}/${x.total}</td><td>${esc(x.language)}</td><td>${S.when(x.created_at)}</td><td><button class="a2hb" onclick="CT.viewSub(${x.id})">View</button></td></tr>`).join('')}</table>`:'<p class="mut">No submissions yet.</p>'}`},
  async board(){const m=modal('<h3>Leaderboard</h3><p class="mut">Loading…</p>');const r=await window.api('GET',S.CP+'/leaderboard');const rows=(r.data&&r.data.rows)||[];

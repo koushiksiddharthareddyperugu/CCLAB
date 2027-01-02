@@ -226,6 +226,7 @@ function buildContestInfo(c) {
     subtitle: c.subtitle || 'Competitive · Competitive Coding',
     description: c.description || c.title,
     problemNote: c.problemNote || null,
+    problemRules: c.problemRules || null,
     dateLabel: `${dt}, ${st}`,
     cardDate: c.cardDate || null,
     date: dt,

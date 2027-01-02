@@ -761,7 +761,7 @@ window.APP={
       ['Quizzes','quizzes','Technical assessments'],
       ['Assigned problems','problems','Algorithmic topic catalogue'],
       ['Contests','contests','Coding contests'],
-      ['CCO SEE L to V Section JAN 2027','contest/see3-lv-jan2027','02 Jan 2027, 11:15 am IST · 6 problems'],
+      ['SEE CCO L to V Section JAN 2027','contest/see3-lv-jan2027','02 Jan 2027, 11:15 am IST · 6 problems'],
       ['CCO CIE 3 L to V Section December 2026','contest/cie3-lv','19 Dec 2026, 09:00 am · 4 problems'],
       ['CCO CIE 2 L to V Section December 2026','contest/cie2','05 Dec 2026, 11:15 am · 4 problems'],
       ['CIE 1 5K 5U 5O 2nd NOV 2026','contest/cie1','02 Nov 2026, 03:10 pm · 6 problems'],

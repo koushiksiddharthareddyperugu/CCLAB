@@ -6,7 +6,7 @@ const { db, tx, backupDatabase, buildContestInfo, DB_FILE } = require('./db');
 const LISTED_CONTESTS = [
   {
     id: 'see3-lv-jan2027',
-    title: 'CCO SEE L to V Section JAN 2027',
+    title: 'SEE CCO L to V Section JAN 2027',
     status: 'live',
     durationMinutes: 150,
     participants: 725,
@@ -18,7 +18,7 @@ const LISTED_CONTESTS = [
     startsAt: '2027-01-02T11:15:00+05:30',
     endsAt: '2027-01-02T13:45:00+05:30',
     enforceWindow: false,
-    description: 'CCO SEE L to V Section JAN 2027',
+    description: 'SEE CCO L to V Section JAN 2027',
     subtitle: 'Competitive · Competitive Coding',
     tags: ['Course', 'Proctored', 'ICPC', 'SEB Required'],
     proctoring: 'BASIC',

@@ -157,7 +157,7 @@ const lvStart=Date.parse('2027-01-02T11:15:00+05:30'),lvEnd=Date.parse('2027-01-
 const akC=clist.j.contests.find(c=>c.id==='see3-ak-jan2027'),lvC=clist.j.contests.find(c=>c.id==='see3-lv-jan2027'),cieJan=clist.j.contests.find(c=>c.id==='cie3-lv-jan2027');
 T('contest list has see3-ak-jan2027, see3-lv-jan2027 (02 Jan 2027 IST) & cie3-lv-jan2027 (19 Jan 2027) with 6 problems & 150 min',
   akC&&akC.title==='SEE A to K Section January 2027'&&akC.problems===6&&akC.durationMs===9000000&&akC.info.schedule.starts==='02 Jan 2027, 08:30 am'&&akC.info.schedule.ends==='02 Jan 2027, 11:00 am'&&akC.info.schedule.startsAtMs===akStart&&akC.info.schedule.endsAtMs===akEnd&&
-  lvC&&lvC.title==='CCO SEE L to V Section JAN 2027'&&lvC.problems===6&&lvC.durationMs===9000000&&lvC.info.schedule.starts==='02 Jan 2027, 11:15 am'&&lvC.info.schedule.ends==='02 Jan 2027, 01:45 pm'&&lvC.info.schedule.startsAtMs===lvStart&&lvC.info.schedule.endsAtMs===lvEnd&&(lvStart-akEnd)===900000&&
+  lvC&&lvC.title==='SEE CCO L to V Section JAN 2027'&&lvC.problems===6&&lvC.durationMs===9000000&&lvC.info.schedule.starts==='02 Jan 2027, 11:15 am'&&lvC.info.schedule.ends==='02 Jan 2027, 01:45 pm'&&lvC.info.schedule.startsAtMs===lvStart&&lvC.info.schedule.endsAtMs===lvEnd&&(lvStart-akEnd)===900000&&
   cieJan&&cieJan.title==='CIE 3 L to V Section January 2027'&&cieJan.problems===6&&cieJan.durationMs===9000000&&cieJan.info.schedule.starts==='19 Jan 2027, 02:00 pm');
 process.env.LMS_TEST_NOW_MS=String(Date.parse('2027-01-02T08:00:00+05:30'));
 T('SEE A-K & L-V blocked before start time (08:00 AM IST)',(await call('POST','/api/contests/see3-ak-jan2027/enter',{},t3)).s===403&&(await call('POST','/api/contests/see3-lv-jan2027/enter',{},t3)).s===403&&(await call('POST','/api/quizzes/see3-ak-jan2027/start',{attemptKey:'standalone'},t3)).s===403);
@@ -176,7 +176,7 @@ x=await call('POST','/api/contests/see3-ak-jan2027/problems/F/submit',{language:
 process.env.LMS_TEST_NOW_MS=String(akEnd+5*60000);
 T('SEE A-K closed & submissions rejected during 15m gap (11:05 AM IST); L-V not open yet',(await call('POST','/api/contests/see3-ak-jan2027/problems/A/submit',{language:'PYTHON',code:'print(0)'},t3)).s===403&&(await call('POST','/api/quizzes/see3-ak-jan2027/submit',{attemptKey:'standalone',answers:[]},t3)).s===403&&(await call('POST','/api/contests/see3-lv-jan2027/enter',{},t3)).s===403);
 process.env.LMS_TEST_NOW_MS=String(lvStart);
-r=await call('POST','/api/contests/see3-lv-jan2027/enter',{},t3);T('SEE L-V Jan 2027 entered at 11:15 AM IST: problems A-F, 150 min',r.s===200&&r.j.problems.map(p=>p.id).join('')==='ABCDEF'&&r.j.contest.durationMs===9000000&&r.j.attempt.timeLeftMs===9000000&&r.j.contest.title==='CCO SEE L to V Section JAN 2027');
+r=await call('POST','/api/contests/see3-lv-jan2027/enter',{},t3);T('SEE L-V Jan 2027 entered at 11:15 AM IST: problems A-F, 150 min',r.s===200&&r.j.problems.map(p=>p.id).join('')==='ABCDEF'&&r.j.contest.durationMs===9000000&&r.j.attempt.timeLeftMs===9000000&&r.j.contest.title==='SEE CCO L to V Section JAN 2027');
 x=await call('POST','/api/quizzes/see3-lv-jan2027/start',{attemptKey:'standalone'},t3);T('SEE L-V Jan 2027 paired quiz has 20 questions',x.s===200&&x.j.questions.length===20,x.j);
 process.env.LMS_TEST_NOW_MS=String(lvEnd-15*60000);
 T('SEE L-V countdown shows exact 15m left at 01:30 PM IST',(await call('GET','/api/contests/see3-lv-jan2027',undefined,t3)).j.attempt.timeLeftMs===15*60000);
